@@ -10,6 +10,7 @@ public class TelemetryDashboardTrend {
     private Date statDate;
     private Long activeUserCount;
     private Long loginCount;
+    private Long pageViewCount;
     private Long businessEventCount;
     private Long errorCount;
 }
