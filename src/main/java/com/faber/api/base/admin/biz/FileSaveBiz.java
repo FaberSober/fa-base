@@ -42,6 +42,8 @@ import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collections;
 import java.util.concurrent.CopyOnWriteArrayList;
 
@@ -252,10 +254,7 @@ public class FileSaveBiz extends BaseBiz<FileSaveMapper, FileSave> implements St
         }
         // 本地存储
         if (fileSave.getPlatform().startsWith("local-")) {
-            LocalPlusFileStorage storage = ((LocalPlusFileStorage) fileStorageService.getFileStorage("local-plus-1"));
-            String fileFullPath = storage.getAbsolutePath(fileSave.getUrl());
-
-            return new File(fileFullPath);
+            return getLocalFile(fileSave, false);
         } else {
             File tempFile = FileUtil.createTempFile(fileSave.getFileNameWithoutExtension(), "." + fileSave.getExt(), true);
             fileStorageService.download(getFileInfo(fileSave)).file(tempFile);
@@ -297,10 +296,7 @@ public class FileSaveBiz extends BaseBiz<FileSaveMapper, FileSave> implements St
 
         // 本地存储
         if (fileSave.getPlatform().startsWith("local-")) {
-            LocalPlusFileStorage storage = ((LocalPlusFileStorage) fileStorageService.getFileStorage("local-plus-1"));
-            String fileFullPath = storage.getAbsolutePath(fileSave.getUrl());
-
-            FaFileUtils.downloadFileShard(new File(fileFullPath), fileSave.getOriginalFilename());
+            FaFileUtils.downloadFileShard(getLocalFile(fileSave, false), fileSave.getOriginalFilename());
         } else {
             // TO-DO 其他下载渠道直接返回URL
             HttpServletResponse response = ((ServletRequestAttributes) RequestContextHolder.getRequestAttributes()).getResponse();
@@ -323,11 +319,7 @@ public class FileSaveBiz extends BaseBiz<FileSaveMapper, FileSave> implements St
         // 本地存储
         if (fileSave.getPlatform().startsWith("local-")) {
             // 判断大小，如果缩略图大于原图，或者没有缩略图，则直接返回原图
-            String path = hasTh(fileSave) ? fileSave.getThUrl() : fileSave.getUrl();
-            LocalPlusFileStorage storage = ((LocalPlusFileStorage) fileStorageService.getFileStorage("local-plus-1"));
-            String fileFullPath = storage.getAbsolutePath(path);
-
-            FaFileUtils.downloadFileShard(new File(fileFullPath), fileSave.getOriginalFilename());
+            FaFileUtils.downloadFileShard(getLocalFile(fileSave, hasTh(fileSave)), fileSave.getOriginalFilename());
         } else {
             // TO-DO 其他下载渠道直接返回URL
             // 判断大小，如果缩略图大于原图，或者没有缩略图，则直接返回原图
@@ -458,12 +450,45 @@ public class FileSaveBiz extends BaseBiz<FileSaveMapper, FileSave> implements St
         FileSave fileSave = getById(fileId);
         // 本地存储
         if (fileSave.getPlatform().startsWith("local-")) {
-            LocalPlusFileStorage storage = fileStorageService.getFileStorage("local-plus-1");
-            String fileFullPath = storage.getAbsolutePath(fileSave.getUrl());
-            return fileFullPath;
+            return getLocalFile(fileSave, false).getAbsolutePath();
         } else {
             return fileSave.getUrl();
         }
+    }
+
+    /** 按附件元数据解析本地文件，兼容访问 URL 和迁移到 jar 同级 data/file 的情况。 */
+    private File getLocalFile(FileSave fileSave, boolean thumbnail) {
+        LocalPlusFileStorage storage = fileStorageService.getFileStorage("local-plus-1");
+        String filename = thumbnail ? fileSave.getThFilename() : fileSave.getFilename();
+        String key = value(fileSave.getBasePath()) + value(fileSave.getPath()) + value(filename);
+        if (!key.isBlank()) {
+            File file = new File(storage.getAbsolutePath(key));
+            if (file.isFile()) return file;
+            File migrated = getMigratedLocalFile(key);
+            if (migrated != null) return migrated;
+        }
+        return new File(storage.getAbsolutePath(thumbnail ? fileSave.getThUrl() : fileSave.getUrl()));
+    }
+
+    private File getMigratedLocalFile(String key) {
+        File fromWorkingDirectory = getFileUnderRoot(Path.of("data", "file").toAbsolutePath().normalize(), key);
+        if (fromWorkingDirectory != null) return fromWorkingDirectory;
+        try {
+            Path root = Path.of(FaFileUtils.getAbsolutePath(), "data", "file").toAbsolutePath().normalize();
+            return getFileUnderRoot(root, key);
+        } catch (IOException e) {
+            log.debug("本地附件迁移目录解析失败", e);
+            return null;
+        }
+    }
+
+    private static File getFileUnderRoot(Path root, String key) {
+        Path candidate = root.resolve(key).normalize();
+        return candidate.startsWith(root) && Files.isRegularFile(candidate) ? candidate.toFile() : null;
+    }
+
+    private static String value(String value) {
+        return value == null ? "" : value;
     }
 
     public String getFileUrl(String fileId) {
