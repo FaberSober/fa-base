@@ -128,8 +128,6 @@ public class UserAuthRestInterceptor extends AbstractInterceptor {
 
         onlineUserTracker.touch(token, user, false);
 
-        onlineUserTracker.touch(token, user, false);
-
         return super.preHandle(request, response, handler);
     }
 

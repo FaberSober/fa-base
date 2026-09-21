@@ -13,7 +13,6 @@ import com.faber.api.base.admin.vo.req.FilePreviewTicketReqVo;
 import com.faber.api.base.admin.vo.ret.FilePreviewResourceRetVo;
 import com.faber.api.base.admin.vo.ret.FilePreviewTicketRetVo;
 import com.faber.api.base.telemetry.annotation.StatEvent;
-import com.faber.api.base.telemetry.annotation.StatEvent;
 import com.faber.core.annotation.FaLogBiz;
 import com.faber.core.annotation.FaLogOpr;
 import com.faber.core.annotation.LogNoRet;
