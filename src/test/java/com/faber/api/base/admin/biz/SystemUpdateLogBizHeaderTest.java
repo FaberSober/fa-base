@@ -144,9 +144,9 @@ class SystemUpdateLogBizHeaderTest {
 
     @Test
     void shouldLoadSqlFromDatabaseTypeDirectory() throws Exception {
-        assertEquals(32, systemUpdateLogBiz.loadAndValidateSqlHeaders("fa-base", "mysql").size());
-        assertEquals(32, systemUpdateLogBiz.loadAndValidateSqlHeaders("fa-base", "postgre").size());
-        assertEquals(32, systemUpdateLogBiz.loadAndValidateSqlHeaders("fa-base", "oracle").size());
+        assertEquals(40, systemUpdateLogBiz.loadAndValidateSqlHeaders("fa-base", "mysql").size());
+        assertEquals(40, systemUpdateLogBiz.loadAndValidateSqlHeaders("fa-base", "postgre").size());
+        assertEquals(40, systemUpdateLogBiz.loadAndValidateSqlHeaders("fa-base", "oracle").size());
     }
 
     @Test
