@@ -20,7 +20,9 @@ public class TelemetryStatAggregateService {
 
     private final StatDailyMapper statDailyMapper;
 
-    public TelemetryStatAggregateService(StatDailyMapper statDailyMapper) {
+    public TelemetryStatAggregateService(
+            StatDailyMapper statDailyMapper
+    ) {
         this.statDailyMapper = statDailyMapper;
     }
 

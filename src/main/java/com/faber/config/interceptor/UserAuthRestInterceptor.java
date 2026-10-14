@@ -8,11 +8,14 @@ import com.faber.api.base.admin.biz.UserBiz;
 import com.faber.api.base.admin.biz.UserTokenBiz;
 import com.faber.api.base.admin.entity.User;
 import com.faber.api.base.admin.entity.UserToken;
+import com.faber.api.base.telemetry.service.TelemetryService;
 import com.faber.config.auth.OnlineUserTracker;
 import com.faber.config.auth.TenantContextResolver;
 import com.faber.core.config.annotation.AdminOpr;
 import com.faber.core.config.annotation.ApiToken;
 import com.faber.core.config.annotation.IgnoreUserToken;
+import com.faber.core.constant.CommonConstants;
+import com.faber.core.constant.FaSetting;
 import com.faber.core.context.TenantContext;
 import com.faber.core.exception.auth.UserTokenException;
 import com.faber.core.exception.auth.UserNoPermissionException;
@@ -46,6 +49,9 @@ public class UserAuthRestInterceptor extends AbstractInterceptor {
     @Resource
     private TenantContextResolver tenantContextResolver;
 
+    @Resource
+    private FaSetting faSetting;
+
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
         try {
@@ -66,7 +72,7 @@ public class UserAuthRestInterceptor extends AbstractInterceptor {
         // 配置该注解，说明在上下文中注入当前操作用户为admin
         AdminOpr adminOpr = getMethodAnno(handler, AdminOpr.class);
         if (adminOpr != null) {
-            User user = userBiz.getById(1L);
+            User user = userBiz.getById(CommonConstants.SUPER_ADMIN_ID);
             userBiz.setUserLogin(user);
             return super.preHandle(request, response, handler);
         }
@@ -77,9 +83,9 @@ public class UserAuthRestInterceptor extends AbstractInterceptor {
             return super.preHandle(request, response, handler);
         }
 
-        // type 1: 读取API信息
+        // type 1: 读取API信息 —— 携带 API token 头才走 API 认证；网页 jwt 调用回退到下方逻辑
         ApiToken apiToken = getMethodAnno(handler, ApiToken.class);
-        if (apiToken != null) {
+        if (apiToken != null && StrUtil.isNotEmpty(request.getHeader(faSetting.getApi().getTokenApiHeader()))) {
             User user = userBiz.getUserFromApiToken();
             userBiz.setUserLogin(user, "api");
             tenantContextResolver.resolve(request, user.getId());
@@ -126,7 +132,8 @@ public class UserAuthRestInterceptor extends AbstractInterceptor {
         requireApplicationAccess(request.getRequestURI(), user);
         tenantContextResolver.resolve(request, userId);
 
-        onlineUserTracker.touch(token, user, false);
+        onlineUserTracker.touch(token, user, false,
+                request.getHeader(TelemetryService.HEADER_CLIENT_TYPE), request.getHeader("FaClientInstanceId"));
 
         return super.preHandle(request, response, handler);
     }

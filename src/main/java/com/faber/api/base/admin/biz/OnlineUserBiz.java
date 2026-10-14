@@ -2,11 +2,19 @@ package com.faber.api.base.admin.biz;
 
 import cn.dev33.satoken.stp.StpUtil;
 import cn.hutool.core.util.StrUtil;
+import com.faber.api.base.admin.entity.User;
 import com.faber.api.base.admin.vo.query.OnlineUserKickoutVo;
+import com.faber.api.base.admin.vo.query.OnlineUserPresenceQueryVo;
 import com.faber.api.base.admin.vo.query.OnlineUserQueryVo;
+import com.faber.api.base.admin.vo.ret.OnlineUserPresenceDeviceVo;
+import com.faber.api.base.admin.vo.ret.OnlineUserPresenceSummaryVo;
+import com.faber.api.base.admin.vo.ret.OnlineUserSessionUserVo;
 import com.faber.api.base.admin.vo.ret.OnlineUserStatsVo;
 import com.faber.api.base.admin.vo.ret.OnlineUserVo;
+import com.faber.config.websocket.WsClientPresenceRecord;
+import com.faber.config.websocket.WsClientPresenceStore;
 import com.faber.api.base.rbac.mapper.RbacUserRoleMapper;
+import com.faber.config.auth.OnlineUserClientInfo;
 import com.faber.config.auth.OnlineUserSession;
 import com.faber.config.auth.OnlineUserStore;
 import com.faber.config.auth.OnlineUserTracker;
@@ -23,8 +31,12 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 @Service
 public class OnlineUserBiz {
@@ -35,12 +47,19 @@ public class OnlineUserBiz {
     @Resource
     private OnlineUserStore store;
     @Resource
+    private WsClientPresenceStore clientPresenceStore;
+    @Resource
+    private UserBiz userBiz;
+    @Resource
     private RbacUserRoleMapper roleMapper;
     @Value("${fa.online-user.active-window-seconds:300}")
     private long activeWindowSeconds;
 
     private volatile Snapshot snapshot;
     private record Snapshot(long revision, long time, List<OnlineUserSession> sessions) {}
+    private record DeviceKey(String clientType, String clientInstanceId) {}
+    private record PresenceDevice(String clientType, String clientInstanceId,
+                                  WsClientPresenceRecord metadata, long connectedAt, long lastSeenAt) {}
 
     public TableRet<OnlineUserVo> page(BasePageQuery<OnlineUserQueryVo> params) {
         requireAccess(VIEW_PERMISSION);
@@ -57,14 +76,73 @@ public class OnlineUserBiz {
                         .thenComparing(OnlineUserSession::getId))
                 .toList();
         current = Math.min(current, Math.max(1, (matches.size() + size - 1) / size));
-        List<OnlineUserVo> rows = matches.stream().skip((long) (current - 1) * size).limit(size)
-                .map(s -> toVo(s, now)).toList();
+        List<OnlineUserSession> pageSessions = matches.stream().skip((long) (current - 1) * size).limit(size).toList();
+        List<OnlineUserVo> rows = toVos(pageSessions, now);
         TableRet.Pagination pagination = new TableRet.Pagination();
         pagination.setCurrent(current);
         pagination.setPageSize(size);
         pagination.setTotal(matches.size());
         pagination.setPages((matches.size() + size - 1L) / size);
         return new TableRet<>(pagination, rows);
+    }
+
+    /** 按账号分页汇总有效后台 Web 登录会话。 */
+    public TableRet<OnlineUserSessionUserVo> sessionUserPage(
+            BasePageQuery<OnlineUserPresenceQueryVo> params) {
+        requireAccess(VIEW_PERMISSION);
+        int size = Math.min(100, Math.max(1, params.getPageSize()));
+        int current = Math.max(1, params.getCurrent());
+        long now = System.currentTimeMillis();
+        OnlineUserPresenceQueryVo query = params.getQuery() == null
+                ? new OnlineUserPresenceQueryVo() : params.getQuery();
+
+        Map<String, List<OnlineUserSession>> sessionsByUser = new HashMap<>();
+        for (OnlineUserSession session : sessions()) {
+            if (matches(session, query.getKeyword())) {
+                sessionsByUser.computeIfAbsent(session.getUserId(), ignored -> new ArrayList<>()).add(session);
+            }
+        }
+
+        List<OnlineUserSessionUserVo> matches = new ArrayList<>();
+        for (Map.Entry<String, List<OnlineUserSession>> entry : sessionsByUser.entrySet()) {
+            List<OnlineUserSession> userSessions = entry.getValue();
+            OnlineUserSession latest = userSessions.stream()
+                    .max(Comparator.comparingLong(OnlineUserSession::getLastAccessTime)).orElseThrow();
+            OnlineUserSessionUserVo vo = new OnlineUserSessionUserVo();
+            vo.setUserId(entry.getKey());
+            vo.setUsername(latest.getUsername());
+            vo.setName(latest.getName());
+            vo.setSessionCount(userSessions.size());
+            vo.setActiveSessionCount(userSessions.stream().filter(session -> active(session, now)).count());
+            vo.setLastAccessTime(latest.getLastAccessTime());
+            vo.setCurrentUser(Objects.equals(entry.getKey(), BaseContextHandler.getUserId()));
+            matches.add(vo);
+        }
+        matches.sort(Comparator.comparingLong(OnlineUserSessionUserVo::getLastAccessTime).reversed()
+                .thenComparing(OnlineUserSessionUserVo::getUserId));
+
+        current = Math.min(current, Math.max(1, (matches.size() + size - 1) / size));
+        List<OnlineUserSessionUserVo> rows = matches.stream()
+                .skip((long) (current - 1) * size).limit(size).toList();
+        TableRet.Pagination pagination = new TableRet.Pagination();
+        pagination.setCurrent(current);
+        pagination.setPageSize(size);
+        pagination.setTotal(matches.size());
+        pagination.setPages((matches.size() + size - 1L) / size);
+        return new TableRet<>(pagination, rows);
+    }
+
+    /** 查询指定账号的有效后台 Web 登录会话及其设备标识。 */
+    public List<OnlineUserVo> userSessions(String userId) {
+        requireAccess(VIEW_PERMISSION);
+        if (StrUtil.isBlank(userId)) throw new BuzzException("用户 ID 不能为空");
+        long now = System.currentTimeMillis();
+        List<OnlineUserSession> userSessions = sessions().stream()
+                .filter(session -> userId.equals(session.getUserId()))
+                .sorted(Comparator.comparingLong(OnlineUserSession::getLastAccessTime).reversed()
+                        .thenComparing(OnlineUserSession::getId))
+                .toList();
+        return toVos(userSessions, now);
     }
 
     public OnlineUserStatsVo stats() {
@@ -78,6 +156,49 @@ public class OnlineUserBiz {
                 .map(OnlineUserSession::getUserId).distinct().count());
         result.setActiveWindowSeconds(Math.max(1, activeWindowSeconds));
         return result;
+    }
+
+    /** 汇总在线设备后分页，避免一个用户的多个连接占据多行。 */
+    public TableRet<OnlineUserPresenceSummaryVo> presencePage(
+            BasePageQuery<OnlineUserPresenceQueryVo> params) {
+        requireAccess(VIEW_PERMISSION);
+        int size = Math.min(100, Math.max(1, params.getPageSize()));
+        int current = Math.max(1, params.getCurrent());
+        OnlineUserPresenceQueryVo query = params.getQuery() == null
+                ? new OnlineUserPresenceQueryVo() : params.getQuery();
+        Map<String, List<PresenceDevice>> devicesByUser = currentDevicesByUser(System.currentTimeMillis());
+
+        Map<String, User> usersById = new HashMap<>();
+        if (!devicesByUser.isEmpty()) {
+            userBiz.listByIds(devicesByUser.keySet()).forEach(user -> usersById.put(user.getId(), user));
+        }
+        List<OnlineUserPresenceSummaryVo> matches = new ArrayList<>();
+        for (Map.Entry<String, List<PresenceDevice>> entry : devicesByUser.entrySet()) {
+            User user = usersById.get(entry.getKey());
+            if (!matches(user, entry.getKey(), query.getKeyword())) continue;
+            matches.add(toPresenceSummary(entry.getKey(), user, entry.getValue()));
+        }
+        matches.sort(Comparator.comparingLong(OnlineUserPresenceSummaryVo::getLastSeenAt).reversed()
+                .thenComparing(OnlineUserPresenceSummaryVo::getUserId));
+
+        current = Math.min(current, Math.max(1, (matches.size() + size - 1) / size));
+        List<OnlineUserPresenceSummaryVo> rows = matches.stream()
+                .skip((long) (current - 1) * size).limit(size).toList();
+        TableRet.Pagination pagination = new TableRet.Pagination();
+        pagination.setCurrent(current);
+        pagination.setPageSize(size);
+        pagination.setTotal(matches.size());
+        pagination.setPages((matches.size() + size - 1L) / size);
+        return new TableRet<>(pagination, rows);
+    }
+
+    /** 查询指定用户当前活跃的去重设备，不向响应暴露实例 ID 或连接标识。 */
+    public List<OnlineUserPresenceDeviceVo> presenceDevices(String userId) {
+        requireAccess(VIEW_PERMISSION);
+        return currentDevicesByUser(System.currentTimeMillis()).getOrDefault(userId, List.of()).stream()
+                .sorted(Comparator.comparingLong(PresenceDevice::lastSeenAt).reversed())
+                .map(this::toPresenceDevice)
+                .toList();
     }
 
     public int kickout(OnlineUserKickoutVo params) {
@@ -114,6 +235,33 @@ public class OnlineUserBiz {
             BaseContextHandler.setLogOprRemark("目标用户=" + session.getUserId() + "(" + session.getUsername()
                     + "), 范围=" + (params.isAllSessions() ? "全部后台会话" : "指定会话")
                     + ", 已下线=" + count + "/" + tokens.size());
+        }
+    }
+
+    /** 按用户下线全部后台 Web 会话；Token 与会话索引只在服务端处理。 */
+    public int kickoutUserSessions(String userId) {
+        requireAccess(VIEW_PERMISSION);
+        requireAccess(KICK_PERMISSION);
+        if (StrUtil.isBlank(userId)) throw new BuzzException("用户 ID 不能为空");
+        if (Objects.equals(userId, BaseContextHandler.getUserId())) {
+            throw new BuzzException("不能下线当前登录用户的会话，请使用其他管理员账号处理");
+        }
+
+        List<String> tokens = StpUtil.getTokenValueListByLoginId(userId, "web");
+        BaseContextHandler.setLogOprRemark("目标用户=" + userId + ", 范围=全部后台会话, 结果=执行中");
+        int count = 0;
+        try {
+            for (String token : tokens) {
+                StpUtil.kickoutByTokenValue(token);
+                count++;
+                store.remove(OnlineUserTracker.sessionId(token));
+            }
+            return count;
+        } finally {
+            snapshot = null;
+            store.invalidate();
+            BaseContextHandler.setLogOprRemark("目标用户=" + userId + ", 范围=全部后台会话, 已下线="
+                    + count + "/" + tokens.size());
         }
     }
 
@@ -172,7 +320,93 @@ public class OnlineUserBiz {
                 || StrUtil.containsIgnoreCase(session.getName(), keyword.trim());
     }
 
-    private OnlineUserVo toVo(OnlineUserSession session, long now) {
+    private boolean matches(User user, String userId, String keyword) {
+        return StrUtil.isBlank(keyword)
+                || StrUtil.containsIgnoreCase(userId, keyword.trim())
+                || (user != null && (StrUtil.containsIgnoreCase(user.getUsername(), keyword.trim())
+                    || StrUtil.containsIgnoreCase(user.getName(), keyword.trim())));
+    }
+
+    private Map<String, List<PresenceDevice>> currentDevicesByUser(long now) {
+        long activeAfter = now - WsClientPresenceStore.ONLINE_TTL_SECONDS * 1000;
+        Map<String, Map<DeviceKey, PresenceDevice>> devicesByUser = new HashMap<>();
+        for (WsClientPresenceRecord record : clientPresenceStore.all().values()) {
+            if (record == null || StrUtil.isBlank(record.getUserId())
+                    || record.getLastSeenAt() < activeAfter || record.getLastSeenAt() <= 0) continue;
+
+            String clientType = record.getClientType();
+            if (!isPresenceClientType(clientType)) continue;
+            String clientInstanceId = StrUtil.blankToDefault(record.getClientInstanceId(), record.getSessionId());
+            if (StrUtil.isBlank(clientInstanceId)) continue;
+
+            DeviceKey key = new DeviceKey(clientType, clientInstanceId);
+            Map<DeviceKey, PresenceDevice> userDevices = devicesByUser.computeIfAbsent(
+                    record.getUserId(), ignored -> new HashMap<>());
+            PresenceDevice existing = userDevices.get(key);
+            long connectedAt = earliest(existing == null ? 0 : existing.connectedAt(), record.getConnectedAt());
+            long lastSeenAt = Math.max(existing == null ? 0 : existing.lastSeenAt(), record.getLastSeenAt());
+            WsClientPresenceRecord metadata = existing == null || record.getLastSeenAt() >= existing.lastSeenAt()
+                    ? record : existing.metadata();
+            userDevices.put(key, new PresenceDevice(clientType, clientInstanceId,
+                    metadata, connectedAt, lastSeenAt));
+        }
+
+        Map<String, List<PresenceDevice>> result = new HashMap<>();
+        devicesByUser.forEach((userId, devices) -> result.put(userId, List.copyOf(devices.values())));
+        return result;
+    }
+
+    private boolean isPresenceClientType(String clientType) {
+        return "WEB".equals(clientType) || "MOBILE".equals(clientType) || "DESKTOP".equals(clientType);
+    }
+
+    private long earliest(long first, long second) {
+        if (first <= 0) return second;
+        if (second <= 0) return first;
+        return Math.min(first, second);
+    }
+
+    private OnlineUserPresenceSummaryVo toPresenceSummary(
+            String userId, User user, List<PresenceDevice> devices) {
+        OnlineUserPresenceSummaryVo vo = new OnlineUserPresenceSummaryVo();
+        vo.setUserId(userId);
+        if (user != null) {
+            vo.setUsername(user.getUsername());
+            vo.setName(user.getName());
+        }
+        vo.setWebCount(devices.stream().filter(device -> "WEB".equals(device.clientType())).count());
+        vo.setAppCount(devices.stream().filter(device -> "MOBILE".equals(device.clientType())).count());
+        vo.setDesktopCount(devices.stream().filter(device -> "DESKTOP".equals(device.clientType())).count());
+        vo.setDeviceCount(devices.size());
+        vo.setLastSeenAt(devices.stream().mapToLong(PresenceDevice::lastSeenAt).max().orElse(0));
+        return vo;
+    }
+
+    private OnlineUserPresenceDeviceVo toPresenceDevice(PresenceDevice device) {
+        WsClientPresenceRecord metadata = device.metadata();
+        OnlineUserPresenceDeviceVo vo = new OnlineUserPresenceDeviceVo();
+        vo.setClientType(device.clientType());
+        vo.setAppCode(metadata.getAppCode());
+        vo.setAppName(metadata.getAppName());
+        vo.setRelease(metadata.getRelease());
+        vo.setEnvironment(metadata.getEnvironment());
+        vo.setPlatform(metadata.getPlatform());
+        vo.setOsName(metadata.getOsName());
+        vo.setOsVersion(metadata.getOsVersion());
+        vo.setDeviceModel(metadata.getDeviceModel());
+        vo.setConnectedAt(device.connectedAt());
+        vo.setLastSeenAt(device.lastSeenAt());
+        return vo;
+    }
+
+    private List<OnlineUserVo> toVos(List<OnlineUserSession> sessions, long now) {
+        Set<String> sessionIds = new HashSet<>();
+        sessions.forEach(session -> sessionIds.add(session.getId()));
+        Map<String, OnlineUserClientInfo> clientInfos = store.getClientInfos(sessionIds);
+        return sessions.stream().map(session -> toVo(session, now, clientInfos.get(session.getId()))).toList();
+    }
+
+    private OnlineUserVo toVo(OnlineUserSession session, long now, OnlineUserClientInfo clientInfo) {
         OnlineUserVo vo = new OnlineUserVo();
         vo.setId(session.getId());
         vo.setUserId(session.getUserId());
@@ -184,6 +418,10 @@ public class OnlineUserBiz {
         vo.setIp(session.getIp());
         vo.setBrowser(session.getBrowser());
         vo.setOs(session.getOs());
+        if (clientInfo != null) {
+            vo.setClientType(clientInfo.getClientType());
+            vo.setClientInstanceId(clientInfo.getClientInstanceId());
+        }
         vo.setExpiresAt(session.getExpiresAt());
         vo.setActive(active(session, now));
         vo.setCurrent(Objects.equals(session.getToken(), StpUtil.getTokenValue()));

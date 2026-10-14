@@ -7,8 +7,8 @@
         SELECT t.*, u.name, u.username
           FROM base_rbac_user_role t
           LEFT JOIN base_user u ON t.user_id = u.id
-         WHERE t.deleted = 0
-           AND u.deleted = 0
+         WHERE t.deleted = false
+           AND u.deleted = false
         <if test="query.roleId != null and query.roleId != ''">
             AND t.role_id = #{query.roleId}
         </if>
