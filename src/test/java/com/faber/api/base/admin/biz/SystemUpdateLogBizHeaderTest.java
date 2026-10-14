@@ -2,6 +2,7 @@ package com.faber.api.base.admin.biz;
 
 import com.faber.api.base.admin.vo.dto.FaSqlHeader;
 import com.faber.api.base.FaBaseDbInit;
+import com.faber.core.utils.SqlUtils;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.ClassPathResource;
@@ -11,11 +12,15 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.sql.Statement;
 import javax.sql.DataSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
+import org.mockito.ArgumentCaptor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -173,16 +178,38 @@ class SystemUpdateLogBizHeaderTest {
         var mysql = systemUpdateLogBiz.loadAndValidateSqlHeaders("fa-base", "mysql");
         var postgre = systemUpdateLogBiz.loadAndValidateSqlHeaders("fa-base", "postgre");
         var dm = systemUpdateLogBiz.loadAndValidateSqlHeaders("fa-base", "dm8");
+        var oracle = systemUpdateLogBiz.loadAndValidateSqlHeaders("fa-base", "oracle");
         assertFalse(mysql.isEmpty());
         assertEquals(mysql.stream().map(FaSqlHeader::getVer).toList(), postgre.stream().map(FaSqlHeader::getVer).toList());
         assertEquals(mysql.stream().filter(h -> h.getVer() >= 1_000_010L).map(FaSqlHeader::getVer).toList(),
                 dm.stream().map(FaSqlHeader::getVer).toList());
-        assertFalse(systemUpdateLogBiz.loadAndValidateSqlHeaders("fa-base", "oracle").isEmpty());
+        assertEquals(mysql.stream().map(FaSqlHeader::getVer).toList(), oracle.stream().map(FaSqlHeader::getVer).toList());
     }
 
     @Test
     void shouldReturnEmptyWhenDatabaseTypeDirectoryIsMissing() throws Exception {
         assertTrue(systemUpdateLogBiz.loadAndValidateSqlHeaders("fa-base", "unsupported").isEmpty());
+    }
+
+    @Test
+    void shouldExecuteOracleBootstrapMigrationWithoutSplittingPlSqlBlock() throws Exception {
+        FaSqlHeader header = systemUpdateLogBiz.getSqlFileHeader(new ClassPathResource(
+                "sql/fa-base/oracle/1.0.47_base_system_bootstrap_state.sql"));
+        assertEquals(1_000_047L, header.getVer());
+        Connection connection = mock(Connection.class);
+        Statement statement = mock(Statement.class);
+        when(connection.createStatement()).thenReturn(statement);
+
+        SqlUtils.executeSql(connection, header.getSql());
+
+        ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
+        verify(statement, times(6)).execute(sql.capture());
+        String createTable = sql.getAllValues().get(0);
+        assertTrue(createTable.contains("CREATE TABLE base_system_bootstrap_state"));
+        assertTrue(createTable.contains("IF SQLCODE != -955"));
+        assertTrue(createTable.trim().endsWith("END;"));
+        assertTrue(sql.getAllValues().get(4).contains("'admin_role_menu'"));
+        assertTrue(sql.getAllValues().get(5).contains("'default_tenant_access'"));
     }
 
     private Resource sqlResource(String fileName, String sql) {

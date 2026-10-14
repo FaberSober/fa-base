@@ -4,6 +4,17 @@
 <mapper namespace="com.faber.api.base.tn.mapper.TenantMapper">
 
     <!-- 默认租户被逻辑删除后，启动初始化需要找回其唯一编码并恢复记录。 -->
+    <select id="selectByCodeIgnoreLogic" databaseId="oracle" resultType="com.faber.api.base.tn.entity.Tenant">
+        SELECT *
+          FROM (
+              SELECT *
+                FROM tn_tenant
+               WHERE code = #{code}
+               ORDER BY id
+          )
+         WHERE ROWNUM &lt;= 1
+    </select>
+
     <select id="selectByCodeIgnoreLogic" resultType="com.faber.api.base.tn.entity.Tenant">
         SELECT *
           FROM tn_tenant

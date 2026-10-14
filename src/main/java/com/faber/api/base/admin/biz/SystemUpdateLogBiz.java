@@ -36,10 +36,12 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -128,6 +130,7 @@ public class SystemUpdateLogBiz extends BaseBiz<SystemUpdateLogMapper, SystemUpd
                 extendedLogSupported = updateLogTableExists && hasExtendedLogColumns(conn);
             }
             SystemUpdateLog latestLog = updateLogTableExists ? getLatestByNo(no, extendedLogSupported) : null;
+            Set<Long> missingOracleVersions = findMissingOracleVersions(no, databaseType, latestLog);
 
             // DM8 增量脚本从 1.0.10 开始，不能用于空库或尚未完成历史迁移的数据库。
             if ("dm8".equals(databaseType) && "fa-base".equals(no)
@@ -136,7 +139,8 @@ public class SystemUpdateLogBiz extends BaseBiz<SystemUpdateLogMapper, SystemUpd
             }
 
             for (FaSqlHeader header : sqlHeaders) {
-                if (latestLog != null && header.getVer() <= latestLog.getVer()) {
+                if (latestLog != null && header.getVer() <= latestLog.getVer()
+                        && !missingOracleVersions.contains(header.getVer())) {
                     continue;
                 }
                 executeOneSql(conn, no, name, header, extendedLogSupported);
@@ -149,6 +153,25 @@ public class SystemUpdateLogBiz extends BaseBiz<SystemUpdateLogMapper, SystemUpd
             }
         }
         return extendedLogSupported;
+    }
+
+    private Set<Long> findMissingOracleVersions(String no, String databaseType, SystemUpdateLog latestLog) {
+        // Oracle 曾仅补入 V1.0.47，不能以最高版本判断 V1.0.41～V1.0.46 是否已执行。
+        if (!"oracle".equals(databaseType) || !"fa-base".equals(no)
+                || latestLog == null || latestLog.getVer() < 1_000_047L) {
+            return Set.of();
+        }
+        Set<Long> missingVersions = new HashSet<>();
+        for (long version = 1_000_041L; version <= 1_000_046L; version++) {
+            missingVersions.add(version);
+        }
+        baseMapper.selectList(new QueryWrapper<SystemUpdateLog>()
+                        .select("ver")
+                        .eq("no", no)
+                        .eq("status", STATUS_SUCCESS)
+                        .between("ver", 1_000_041L, 1_000_046L))
+                .forEach(log -> missingVersions.remove(log.getVer()));
+        return missingVersions;
     }
 
     private void executeOneSql(
