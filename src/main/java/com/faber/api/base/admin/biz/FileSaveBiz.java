@@ -15,6 +15,7 @@ import com.faber.api.base.admin.mapper.FileSaveMapper;
 import com.faber.core.bean.BaseCrtEntity;
 import com.faber.core.constant.FaSetting;
 import com.faber.core.enums.ConfigSysStorageActiveEnum;
+import com.faber.core.enums.ConfigSysQiniuAccessTypeEnum;
 import com.faber.core.exception.BuzzException;
 import com.faber.core.service.ConfigSysService;
 import com.faber.core.service.StorageService;
@@ -22,6 +23,11 @@ import com.faber.core.utils.FaDateUtils;
 import com.faber.core.utils.FaFileUtils;
 import com.faber.core.vo.config.FaConfig;
 import com.faber.core.web.biz.BaseBiz;
+import com.qiniu.util.Auth;
+import com.qiniu.common.QiniuException;
+import com.qiniu.storage.BucketManager;
+import com.qiniu.storage.Configuration;
+import com.qiniu.storage.Region;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
@@ -41,11 +47,15 @@ import org.springframework.web.multipart.MultipartFile;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
+import java.net.URI;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.imageio.ImageIO;
 
@@ -59,10 +69,71 @@ import javax.imageio.ImageIO;
 @Service
 public class FileSaveBiz extends BaseBiz<FileSaveMapper, FileSave> implements StorageService {
 
+    private static final Pattern QINIU_FILENAME = Pattern.compile("^(.+)_\\d{14}_(\\d+)(\\.[^/]*)?$");
+
     @Resource FileStorageService fileStorageService;
     @Resource ConfigSysService configSysService;
     @Resource FaSetting faSetting;
     @Resource FileBizBiz fileBizBiz;
+
+    public boolean isPrivateQiniu(FileSave file) {
+        return file != null && ConfigSysStorageActiveEnum.QINIU.getDesc().equals(file.getPlatform())
+                && configSysService.getConfig().getQiniuAccessType() == ConfigSysQiniuAccessTypeEnum.PRIVATE;
+    }
+
+    public boolean isPublicSystemResource(String fileId) {
+        if (StrUtil.isBlank(fileId)) return false;
+        FaConfig config = configSysService.getConfig();
+        return fileId.equals(config.getLogo()) || fileId.equals(config.getLogoWithText())
+                || fileId.equals(config.getLoginBg()) || fileId.equals(config.getWxminiapp());
+    }
+
+    private String getRemoteFileUrl(FileSave file, boolean preview) {
+        String url = preview && hasTh(file) ? file.getThUrl() : file.getUrl();
+        if (!isPrivateQiniu(file)) return URLUtil.encode(url);
+        FaConfig config = configSysService.getConfig();
+        if (StrUtil.hasBlank(config.getQiniuAk(), config.getQiniuSk(), config.getQiniuDomain())) {
+            throw new BuzzException("七牛云私有访问配置不完整");
+        }
+        // 存储组件的七牛预签名接口不保留处理参数，直接复用七牛 SDK 对完整 URL 签名。
+        return Auth.create(config.getQiniuAk(), config.getQiniuSk())
+                .privateDownloadUrl(validateQiniuUrl(url, config), 600);
+    }
+
+    private String validateQiniuUrl(String url, FaConfig config) {
+        try {
+            URI resource = URI.create(url.replace(" ", "%20"));
+            URI domain = URI.create(config.getQiniuDomain());
+            String prefix = domain.getPath();
+            if (!prefix.endsWith("/")) prefix += "/";
+            String basePath = StrUtil.nullToEmpty(config.getQiniuBasePath());
+            prefix += basePath.startsWith("/") ? basePath.substring(1) : basePath;
+            if (!prefix.endsWith("/")) prefix += "/";
+            String path = resource.getPath();
+            if (!("http".equalsIgnoreCase(resource.getScheme()) || "https".equalsIgnoreCase(resource.getScheme()))
+                    || !resource.getScheme().equalsIgnoreCase(domain.getScheme())
+                    || resource.getHost() == null || !resource.getHost().equalsIgnoreCase(domain.getHost())
+                    || resource.getPort() != domain.getPort() || resource.getRawUserInfo() != null
+                    || resource.getRawFragment() != null || domain.getRawUserInfo() != null
+                    || domain.getRawQuery() != null || domain.getRawFragment() != null
+                    || path == null || !path.startsWith(prefix) || path.length() <= prefix.length()
+                    || path.contains("\\") || path.chars().anyMatch(Character::isISOControl)) {
+                throw new IllegalArgumentException();
+            }
+            for (String part : path.split("/")) {
+                if (".".equals(part) || "..".equals(part)) throw new IllegalArgumentException();
+            }
+            if (resource.getRawQuery() != null) {
+                String query = URLDecoder.decode(resource.getRawQuery(), StandardCharsets.UTF_8);
+                for (String part : query.split("&")) {
+                    if (part.startsWith("e=") || part.startsWith("token=")) throw new IllegalArgumentException();
+                }
+            }
+            return resource.toASCIIString();
+        } catch (IllegalArgumentException | NullPointerException e) {
+            throw new BuzzException("七牛文件地址无效或不在配置的存储路径内");
+        }
+    }
 
     /**
      * 下载URL文件到本地，并入库
@@ -208,34 +279,48 @@ public class FileSaveBiz extends BaseBiz<FileSaveMapper, FileSave> implements St
      * @return
      */
     public FileSave syncUrlQiniu(String url) {
-        // parse id
-        String id = FaFileUtils.parseIdFromUrl(url);
-        if (StrUtil.isEmpty(id)) {
-            throw new BuzzException("无法从URL中解析出文件ID");
-        }
-
         FaConfig faConfig = configSysService.getConfig();
-        
-        String fullName = url.substring(url.lastIndexOf("/") + 1);
-        int dot = fullName.lastIndexOf(".");
-        String name = fullName.substring(0, fullName.indexOf("_"));
-        String ext = fullName.substring(dot+1);
+        URI resource = URI.create(validateQiniuUrl(url, faConfig));
+        if (resource.getRawQuery() != null) throw new BuzzException("七牛文件登记地址不能包含查询参数");
+        if (StrUtil.hasBlank(faConfig.getQiniuAk(), faConfig.getQiniuSk(), faConfig.getQiniuBucketName())) {
+            throw new BuzzException("七牛云配置不完整");
+        }
+        String domainPath = URI.create(faConfig.getQiniuDomain()).getPath();
+        if (!domainPath.endsWith("/")) domainPath += "/";
+        String key = resource.getPath().substring(domainPath.length());
+        String fullName = key.substring(key.lastIndexOf('/') + 1);
+        Matcher filename = QINIU_FILENAME.matcher(fullName);
+        if (!filename.matches()) throw new BuzzException("七牛文件名必须包含上传时间和文件ID");
+        String originalFilename = filename.group(1) + StrUtil.nullToEmpty(filename.group(3));
+        if (!faSetting.getFile().isFileAllowed(originalFilename)) {
+            throw new BuzzException("非法文件，附件上传出错");
+        }
+        String basePath = StrUtil.removePrefix(StrUtil.nullToEmpty(faConfig.getQiniuBasePath()), "/");
+        if (!basePath.isEmpty() && !basePath.endsWith("/")) basePath += "/";
 
-        String path = url.substring(url.indexOf(faConfig.getQiniuBasePath()) + faConfig.getQiniuBasePath().length(), url.lastIndexOf("/"));
+        com.qiniu.storage.model.FileInfo metadata;
+        try {
+            BucketManager manager = new BucketManager(Auth.create(faConfig.getQiniuAk(), faConfig.getQiniuSk()),
+                    new Configuration(Region.autoRegion()));
+            metadata = manager.stat(faConfig.getQiniuBucketName(), key);
+        } catch (QiniuException e) {
+            throw new BuzzException("七牛文件不存在或元数据读取失败，请检查存储配置");
+        }
+        if (metadata == null || metadata.fsize < 0) throw new BuzzException("七牛文件元数据无效");
 
         FileSave fileSave = new FileSave();
-        fileSave.setId(id);
-        fileSave.setUrl(url);
-        fileSave.setSize(FaFileUtils.getFileSize(url)); // TODO 获取文件大小
+        fileSave.setId(filename.group(2));
+        fileSave.setUrl(resource.toASCIIString());
+        fileSave.setSize(metadata.fsize);
         fileSave.setFilename(fullName);
-        fileSave.setOriginalFilename(name + '.' + ext);
-        fileSave.setBasePath(faConfig.getQiniuBasePath());
-        fileSave.setPath(path);
-        fileSave.setExt(ext);
-        fileSave.setContentType("ext"); // TODO MIME类型
+        fileSave.setOriginalFilename(originalFilename);
+        fileSave.setBasePath(basePath);
+        fileSave.setPath(key.substring(basePath.length(), key.length() - fullName.length()));
+        fileSave.setExt(FileUtil.extName(fullName));
+        fileSave.setContentType(StrUtil.blankToDefault(metadata.mimeType, "application/octet-stream"));
         fileSave.setPlatform(ConfigSysStorageActiveEnum.QINIU.getDesc());
         fileSave.setAttr("{}");
-        super.save(fileSave);
+        if (!super.save(fileSave)) throw new BuzzException("七牛文件登记失败");
         return fileSave;
     }
 
@@ -281,8 +366,19 @@ public class FileSaveBiz extends BaseBiz<FileSaveMapper, FileSave> implements St
             return getLocalFile(fileSave, false);
         } else {
             File tempFile = FileUtil.createTempFile(fileSave.getFileNameWithoutExtension(), "." + fileSave.getExt(), true);
-            fileStorageService.download(getFileInfo(fileSave)).file(tempFile);
-            return tempFile;
+            try {
+                if (isPrivateQiniu(fileSave)) {
+                    HttpUtil.downloadFile(getRemoteFileUrl(fileSave, false), tempFile);
+                } else {
+                    fileStorageService.download(getFileInfo(fileSave)).file(tempFile);
+                }
+                return tempFile;
+            } catch (RuntimeException e) {
+                FileUtil.del(tempFile);
+                // 网络异常可能含下载签名，不能把原异常写入日志或响应。
+                if (isPrivateQiniu(fileSave)) throw new BuzzException("七牛文件下载失败，请检查存储配置或文件状态");
+                throw e;
+            }
         }
     }
 
@@ -324,7 +420,11 @@ public class FileSaveBiz extends BaseBiz<FileSaveMapper, FileSave> implements St
         } else {
             // TO-DO 其他下载渠道直接返回URL
             HttpServletResponse response = ((ServletRequestAttributes) RequestContextHolder.getRequestAttributes()).getResponse();
-            response.sendRedirect(URLUtil.encode(fileSave.getUrl()));
+            if (isPrivateQiniu(fileSave)) {
+                response.setHeader("Cache-Control", "private, no-store");
+                response.setHeader("Referrer-Policy", "no-referrer");
+            }
+            response.sendRedirect(getRemoteFileUrl(fileSave, false));
         }
     }
 
@@ -347,9 +447,12 @@ public class FileSaveBiz extends BaseBiz<FileSaveMapper, FileSave> implements St
         } else {
             // TO-DO 其他下载渠道直接返回URL
             // 判断大小，如果缩略图大于原图，或者没有缩略图，则直接返回原图
-            String url = hasTh(fileSave) ? fileSave.getThUrl() : fileSave.getUrl();
             HttpServletResponse response = ((ServletRequestAttributes) RequestContextHolder.getRequestAttributes()).getResponse();
-            response.sendRedirect(URLUtil.encode(url));
+            if (isPrivateQiniu(fileSave)) {
+                response.setHeader("Cache-Control", "private, no-store");
+                response.setHeader("Referrer-Policy", "no-referrer");
+            }
+            response.sendRedirect(getRemoteFileUrl(fileSave, true));
         }
     }
 
@@ -369,8 +472,13 @@ public class FileSaveBiz extends BaseBiz<FileSaveMapper, FileSave> implements St
      * @return
      */
     public String getFileStr(String fileId) {
-        File file = getFileObj(fileId);
-        return FileUtil.readString(file, StandardCharsets.UTF_8);
+        FileSave fileSave = getById(fileId);
+        File file = getFileObj(fileSave);
+        try {
+            return FileUtil.readString(file, StandardCharsets.UTF_8);
+        } finally {
+            if (!fileSave.getPlatform().startsWith("local-")) FileUtil.del(file);
+        }
     }
 
     /**
@@ -398,6 +506,15 @@ public class FileSaveBiz extends BaseBiz<FileSaveMapper, FileSave> implements St
      */
     @Override
     public void syncStorageDatabaseConfig() {
+        if (faSetting.getFile().isLocalOverride()) {
+            LocalPlusFileStorage storage = fileStorageService.getFileStorage("local-plus-1");
+            if (storage == null) {
+                throw new BuzzException("已开启本地文件存储覆盖，但未配置local-plus-1存储平台");
+            }
+            faSetting.getFile().updateSaveType(ConfigSysStorageActiveEnum.LOCAL_PLUS);
+            log.info("本地文件存储覆盖已开启，保留YAML路径配置，跳过数据库存储设置");
+            return;
+        }
         log.info("------------ Scan Database Storage Config ------------");
         FaConfig faConfig = configSysService.getConfig();
         if (faConfig.getStoreActive() == null) {
@@ -472,11 +589,12 @@ public class FileSaveBiz extends BaseBiz<FileSaveMapper, FileSave> implements St
 
     public String getFileFullPath(String fileId) {
         FileSave fileSave = getById(fileId);
+        if (fileSave == null) throw new BuzzException("文件不存在或已删除");
         // 本地存储
         if (fileSave.getPlatform().startsWith("local-")) {
             return getLocalFile(fileSave, false).getAbsolutePath();
         } else {
-            return fileSave.getUrl();
+            return getFileUrl(null, fileSave);
         }
     }
 
@@ -521,20 +639,16 @@ public class FileSaveBiz extends BaseBiz<FileSaveMapper, FileSave> implements St
     }
 
     public String getFileUrl(String server, String fileId) {
-        FileSave fileSave = getById(fileId);
-        // 本地存储
-        if (fileSave.getPlatform().startsWith("local-")) {
-            return buildLocalFileUrl(server, fileId);
-        }
-        return fileSave.getUrl();
+        return getFileUrl(server, getById(fileId));
     }
 
     public String getFileUrl(String server, FileSave fileSave) {
+        if (fileSave == null) throw new BuzzException("文件不存在或已删除");
         // 本地存储
         if (fileSave.getPlatform().startsWith("local-")) {
             return buildLocalFileUrl(server, fileSave.getId());
         }
-        return fileSave.getUrl();
+        return isPrivateQiniu(fileSave) ? getRemoteFileUrl(fileSave, false) : fileSave.getUrl();
     }
 
     private String buildLocalFileUrl(String server, String fileId) {
