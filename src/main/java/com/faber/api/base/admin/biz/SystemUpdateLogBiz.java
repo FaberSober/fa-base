@@ -14,7 +14,6 @@ import com.faber.core.config.dbinit.DbInit;
 import com.faber.core.context.BaseContextHandler;
 import com.faber.core.exception.BuzzException;
 import com.faber.core.utils.FaExcelUtils;
-import com.faber.core.utils.FaResourceUtils;
 import com.faber.core.utils.SqlUtils;
 import com.faber.core.vo.msg.TableRet;
 import com.faber.core.vo.query.QueryParams;
@@ -318,7 +317,7 @@ public class SystemUpdateLogBiz extends BaseBiz<SystemUpdateLogMapper, SystemUpd
     }
 
     FaSqlHeader getSqlFileHeader(org.springframework.core.io.Resource resource) throws IOException {
-        String sqlStr = FaResourceUtils.getResourceString(resource);
+        String sqlStr = SqlUtils.readSqlScript(resource);
         String fileName = Objects.toString(resource.getFilename(), "<unknown>");
         if (countOccurrences(sqlStr, SQL_SPLITTER) != 2) {
             throw invalidHeader(fileName, "文件头分隔线必须且只能出现两次");

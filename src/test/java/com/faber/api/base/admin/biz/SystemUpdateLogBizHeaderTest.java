@@ -32,6 +32,24 @@ class SystemUpdateLogBizHeaderTest {
     private final SystemUpdateLogBiz systemUpdateLogBiz = new SystemUpdateLogBiz();
 
     @Test
+    void shouldChecksumExpandedSqlAndDetectFragmentChanges(@org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+        var entry = directory.resolve("1.0.0_include.sql");
+        java.nio.file.Files.writeString(entry, "-- ------------------------- info -------------------------\n"
+                + "-- @@ver: 1_000_000\n-- @@info: include test\n"
+                + "-- ------------------------- info -------------------------\n@@part.sql\n");
+        var part = directory.resolve("part.sql");
+        java.nio.file.Files.writeString(part, "SELECT 1 FROM dual;");
+        var resource = new org.springframework.core.io.FileSystemResource(entry);
+        var before = systemUpdateLogBiz.getSqlFileHeader(resource);
+        assertTrue(before.getSql().contains("SELECT 1 FROM dual;"));
+        assertFalse(before.getSql().contains("@@part.sql"));
+        java.nio.file.Files.writeString(part, "SELECT 2 FROM dual;");
+        var after = systemUpdateLogBiz.getSqlFileHeader(resource);
+        org.junit.jupiter.api.Assertions.assertNotEquals(before.getChecksum(), after.getChecksum());
+        assertEquals(before.getVer(), after.getVer());
+    }
+
+    @Test
     void shouldParseValidHeader() throws Exception {
         Resource resource = sqlResource(
                 "1.0.27_test.sql",
