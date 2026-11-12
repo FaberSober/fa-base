@@ -30,12 +30,14 @@ public class JobVisualPlanService {
         if (type != null && type != 0 && type != 1) throw new BuzzException("任务类型无效");
         var now = Instant.now(); var zone = ZoneId.systemDefault();
         var result = new ArrayList<JobVisualPlan.Item>();
+        var frequencies = new HashMap<String, Double>();
         for (var job : jobs.selectList(null)) {
             if (!Boolean.TRUE.equals(job.getStatus())) continue;
             if (type != null && !Objects.equals(type, job.getJobType() == null ? 0 : job.getJobType())) continue;
             if (keyword != null && !keyword.isBlank() && !Objects.toString(job.getJobName(), "").contains(keyword.trim())) continue;
             var points = points(job, day, now, zone);
             if (points.isEmpty()) continue;
+            frequencies.computeIfAbsent(job.getCron(), cron -> dailyFrequency(cron, day, zone));
             Long duration = logs.recentSuccessAverage(job.getId());
             int[] counts = new int[96];
             for (int second : points) counts[Math.min(95, second / 900)]++;
@@ -44,7 +46,7 @@ public class JobVisualPlanService {
                     result.add(item(job, i * 900, (i + 1) * 900, duration, counts[i]));
             } else for (int second : points) result.add(item(job, second, second, duration, 1));
         }
-        return new JobVisualPlan(result);
+        return new JobVisualPlan(result, frequencies);
     }
 
     private static JobVisualPlan.Item item(Job job, int start, int end, Long duration, int count) {
@@ -76,6 +78,28 @@ public class JobVisualPlanService {
             }
         } catch (java.text.ParseException ignored) { /* 旧数据中的无效表达式不阻断其他任务。 */ }
         return result;
+    }
+
+    /** 以所选日期开始的 30 个自然日估算计划日均次数。 */
+    static Double dailyFrequency(String expression, LocalDate day, ZoneId zone) {
+        if (expression == null || !CronExpression.isValidExpression(expression)) return null;
+        try {
+            var cron = new CronExpression(expression); cron.setTimeZone(TimeZone.getTimeZone(zone));
+            var start = day.atStartOfDay(zone).toInstant();
+            var end = day.plusDays(30).atStartOfDay(zone).toInstant();
+            var seconds = cronSeconds(expression);
+            long count = 0;
+            for (var next = cron.getTimeAfter(Date.from(start.minusMillis(1))); next != null && next.toInstant().isBefore(end); ) {
+                if (seconds == null) { count++; next = cron.getTimeAfter(next); continue; }
+                var minute = next.toInstant().atZone(zone).truncatedTo(ChronoUnit.MINUTES).toInstant();
+                for (int second : seconds) {
+                    var instant = minute.plusSeconds(second);
+                    if (!instant.isBefore(next.toInstant()) && instant.isBefore(end)) count++;
+                }
+                next = cron.getTimeAfter(Date.from(minute.plusSeconds(59)));
+            }
+            return count / 30.0;
+        } catch (java.text.ParseException e) { return null; }
     }
 
     /** 未识别的秒字段回退到逐次 Quartz 计算。 */

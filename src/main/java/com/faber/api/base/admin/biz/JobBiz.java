@@ -102,8 +102,14 @@ public class JobBiz extends BaseBiz<JobMapper, Job> {
                     ? now : entry.getEndTime();
             entry.setCrossDay(entry.getBeginTime().isBefore(start) || (effectiveEnd != null && effectiveEnd.isAfter(end)));
         }
+        var frequencies = new java.util.HashMap<String, Double>();
+        var zone = java.time.ZoneId.systemDefault();
+        for (var entry : entries) if (entry.getCron() != null)
+            frequencies.computeIfAbsent(entry.getCron(), cron -> JobVisualPlanService.dailyFrequency(cron, day, zone));
+        for (var bucket : buckets) if (bucket.getCron() != null)
+            frequencies.computeIfAbsent(bucket.getCron(), cron -> JobVisualPlanService.dailyFrequency(cron, day, zone));
         return new com.faber.api.base.admin.vo.ret.JobTimeline(now, entries, buckets,
-                jobLogMapper.timelineStats(start, end, type, status, like));
+                jobLogMapper.timelineStats(start, end, type, status, like), frequencies);
     }
 
     @Override

@@ -27,6 +27,14 @@ class JobVisualPlanTest {
         var job = new Job(); job.setId(7); job.setJobName("计划任务"); job.setJobType(0); job.setCron(cron); job.setStatus(enabled); return job;
     }
 
+    @Test void estimatesDailyFrequencyAcrossThirtyDays() {
+        var day = LocalDate.of(2026, 1, 1); var zone = ZoneId.of("UTC");
+        assertEquals(1440.0, JobVisualPlanService.dailyFrequency("0 * * * * ?", day, zone));
+        assertEquals(144.0, JobVisualPlanService.dailyFrequency("0 0/10 * * * ?", day, zone));
+        assertEquals(0.0, JobVisualPlanService.dailyFrequency("0 0 0 31 2 ?", day, zone));
+        assertNull(JobVisualPlanService.dailyFrequency("invalid", day, zone));
+    }
+
     @Test void cronUsesDayBoundariesAndExcludesElapsedTimes() {
         var zone = ZoneId.of("UTC"); var day = LocalDate.of(2026, 11, 11);
         var now = Instant.parse("2026-11-11T10:30:00Z");
@@ -60,7 +68,9 @@ class JobVisualPlanTest {
         when(mapper.selectList(isNull())).thenReturn(List.of(job("* * * * * ?", true), paused));
         when(logs.recentSuccessAverage(7)).thenReturn(1234L);
         var day = LocalDate.now().plusDays(1);
-        var result = service.plan(day.toString(), null, null).items();
+        var response = service.plan(day.toString(), null, null);
+        var result = response.items();
+        assertEquals(86400.0, response.frequencies().get("* * * * * ?"));
         assertEquals(96, result.size());
         assertEquals(86400, result.stream().mapToInt(item -> item.count()).sum());
         assertFalse(result.get(0).paused()); assertEquals(1234L, result.get(0).durationMs());
