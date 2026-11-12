@@ -75,6 +75,11 @@ public class JobBiz extends BaseBiz<JobMapper, Job> {
      */
     public com.faber.api.base.admin.vo.ret.JobTimeline visualTimeline(String date, Integer type, Integer status, String keyword,
             Integer windowStart, Integer windowEnd) {
+        return visualTimeline(date, type, status, keyword, windowStart, windowEnd, false);
+    }
+
+    public com.faber.api.base.admin.vo.ret.JobTimeline visualTimeline(String date, Integer type, Integer status, String keyword,
+            Integer windowStart, Integer windowEnd, boolean showAll) {
         java.time.LocalDate day;
         try {
             if (date == null || !date.matches("\\d{4}-\\d{2}-\\d{2}")) throw new IllegalArgumentException();
@@ -108,8 +113,15 @@ public class JobBiz extends BaseBiz<JobMapper, Job> {
             frequencies.computeIfAbsent(entry.getCron(), cron -> JobVisualPlanService.dailyFrequency(cron, day, zone));
         for (var bucket : buckets) if (bucket.getCron() != null)
             frequencies.computeIfAbsent(bucket.getCron(), cron -> JobVisualPlanService.dailyFrequency(cron, day, zone));
+        var tasks = showAll ? baseMapper.selectList(new QueryWrapper<Job>().select("id", "job_name", "job_type", "cron", "status"))
+                .stream().filter(job -> type == null || java.util.Objects.equals(type, job.getJobType() == null ? 0 : job.getJobType()))
+                .filter(job -> keyword == null || keyword.isBlank() || java.util.Objects.toString(job.getJobName(), "").contains(keyword.trim()))
+                .map(job -> new com.faber.api.base.admin.vo.ret.JobTimeline.Task(job.getId(), job.getJobName(), job.getJobType(), job.getCron(), !Boolean.TRUE.equals(job.getStatus())))
+                .toList() : java.util.List.<com.faber.api.base.admin.vo.ret.JobTimeline.Task>of();
+        for (var task : tasks) if (task.cron() != null)
+            frequencies.computeIfAbsent(task.cron(), cron -> JobVisualPlanService.dailyFrequency(cron, day, zone));
         return new com.faber.api.base.admin.vo.ret.JobTimeline(now, entries, buckets,
-                jobLogMapper.timelineStats(start, end, type, status, like), frequencies);
+                jobLogMapper.timelineStats(start, end, type, status, like), frequencies, tasks);
     }
 
     @Override

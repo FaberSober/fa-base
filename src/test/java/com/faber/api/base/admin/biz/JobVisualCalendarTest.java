@@ -1,6 +1,8 @@
 package com.faber.api.base.admin.biz;
 
 import com.faber.api.base.admin.mapper.JobLogMapper;
+import com.faber.api.base.admin.mapper.JobMapper;
+import com.faber.api.base.admin.entity.Job;
 import com.faber.core.exception.BuzzException;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.mapping.Environment;
@@ -33,6 +35,23 @@ class JobVisualCalendarTest {
         assertThrows(BuzzException.class, () -> biz.visualTimeline("2024-02-30", null, null, null));
         assertThrows(BuzzException.class, () -> biz.visualTimeline("2024-02-29", 2, null, null));
         assertThrows(BuzzException.class, () -> biz.visualTimeline("2024-02-29", null, 4, null));
+    }
+
+    @Test void showAllReturnsFilteredTasksIncludingPausedWithoutChangingStats() {
+        var logs = mock(JobLogMapper.class); var jobs = mock(JobMapper.class); var biz = new JobBiz();
+        ReflectionTestUtils.setField(biz, "jobLogMapper", logs);
+        ReflectionTestUtils.setField(biz, "baseMapper", jobs);
+        var first = new Job(); first.setId(1); first.setJobName("A0 任务"); first.setJobType(0); first.setStatus(false);
+        var second = new Job(); second.setId(2); second.setJobName("A0 流程"); second.setJobType(1); second.setStatus(true);
+        var third = new Job(); third.setId(3); third.setJobName("其他"); third.setJobType(0); third.setStatus(true);
+        when(jobs.selectList(any())).thenReturn(List.of(first, second, third));
+        var result = biz.visualTimeline("2024-02-29", 0, 9, "A0", null, null, true);
+        assertEquals(1, result.tasks().size());
+        assertEquals(1, result.tasks().get(0).id());
+        assertTrue(result.tasks().get(0).paused());
+        verify(logs).timelineStats(any(), any(), eq(0), eq(9), eq("A0"));
+        assertTrue(biz.visualTimeline("2024-02-29", null, null, null, null, null, false).tasks().isEmpty());
+        verify(jobs, times(1)).selectList(any());
     }
 
     @Test void groupsRealLogsAndExcludesNodes() throws Exception {
