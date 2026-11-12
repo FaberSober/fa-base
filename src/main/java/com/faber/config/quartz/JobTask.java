@@ -1,6 +1,7 @@
 package com.faber.config.quartz;
 
 import com.faber.config.quartz.vo.JobInfo;
+import com.faber.core.annotation.FaJob;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.time.DateFormatUtils;
 import org.quartz.*;
@@ -11,6 +12,8 @@ import org.springframework.stereotype.Service;
 import java.security.SecureRandom;
 import java.util.Date;
 import java.util.HashSet;
+import java.time.ZoneId;
+import java.util.TimeZone;
 
 /**
  * 定时任务类 增删改 可参考api：http://www.quartz-scheduler.org/api/2.2.1/
@@ -87,10 +90,9 @@ public class JobTask {
             JobDetail jobDetail = this.getJobDetail(job).getJobBuilder().withIdentity(getJobKeyName(job)).build();
             // 触发器
             TriggerKey triggerKey = TriggerKey.triggerKey(this.getJobKeyName(job), Scheduler.DEFAULT_GROUP);
-            CronScheduleBuilder schedule = CronScheduleBuilder.cronSchedule(job.getCron());
-            if (job instanceof com.faber.api.base.admin.entity.Job entity && Integer.valueOf(1).equals(entity.getJobType()))
-                schedule = schedule.withMisfireHandlingInstructionDoNothing();
-            CronTrigger trigger = TriggerBuilder.newTrigger().withIdentity(triggerKey).withSchedule(schedule).build();
+            CronTrigger trigger = TriggerBuilder.newTrigger()
+                    .withIdentity(triggerKey)
+                    .withSchedule(cronSchedule(job)).build();
             scheduler.scheduleJob(jobDetail, trigger);
             created = true;
             // 启动
@@ -129,7 +131,7 @@ public class JobTask {
 
             JobKey jobKey = JobKey.jobKey(this.getJobKeyName(job), Scheduler.DEFAULT_GROUP);
 
-            CronScheduleBuilder schedBuilder = CronScheduleBuilder.cronSchedule(job.getCron())
+            CronScheduleBuilder schedBuilder = cronSchedule(job)
                     .withMisfireHandlingInstructionDoNothing();
             CronTrigger trigger = TriggerBuilder.newTrigger().withIdentity(triggerKey)
                     .withDescription(createTime).withSchedule(schedBuilder).build();
@@ -168,6 +170,20 @@ public class JobTask {
 
     private String getJobKeyName(JobInfo job) {
         return job.getId().toString() + "-" + job.getClazzPath();
+    }
+
+    private CronScheduleBuilder cronSchedule(JobInfo job) {
+        CronScheduleBuilder schedule = CronScheduleBuilder.cronSchedule(job.getCron());
+        if (job instanceof com.faber.api.base.admin.entity.Job entity && Integer.valueOf(1).equals(entity.getJobType())) {
+            return schedule.withMisfireHandlingInstructionDoNothing();
+        }
+        FaJob annotation;
+        try { annotation = Class.forName(job.getClazzPath()).getAnnotation(FaJob.class); }
+        catch (ClassNotFoundException error) { throw new IllegalArgumentException("任务执行类不存在", error); }
+        if (annotation != null && !annotation.timeZone().isBlank()) {
+            schedule.inTimeZone(TimeZone.getTimeZone(ZoneId.of(annotation.timeZone())));
+        }
+        return schedule;
     }
 
     private JobDetail getJobDetail(JobInfo job) throws ClassNotFoundException {

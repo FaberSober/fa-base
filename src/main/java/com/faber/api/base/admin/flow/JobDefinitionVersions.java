@@ -34,8 +34,9 @@ public class JobDefinitionVersions {
             JobDefinitionVersion current = require(job.getCurrentDefinitionVersionId(), job.getId());
             if (hash.equals(current.getContentHash()) && normalized.equals(current.getFlowDefinition())) return current;
         }
-        JobDefinitionVersion latest = versions.selectOne(new QueryWrapper<JobDefinitionVersion>()
-                .eq("job_id", job.getId()).orderByDesc("version_no").last("LIMIT 1"));
+        var previous = versions.selectList(new QueryWrapper<JobDefinitionVersion>()
+                .eq("job_id", job.getId()).orderByDesc("version_no"));
+        JobDefinitionVersion latest = previous.isEmpty() ? null : previous.get(0);
         JobDefinitionVersion version = new JobDefinitionVersion();
         version.setJobId(job.getId()); version.setVersionNo(latest == null ? 1 : Math.addExact(latest.getVersionNo(), 1));
         version.setJobName(job.getJobName()); version.setDetailLogEnabled(Boolean.TRUE.equals(job.getDetailLogEnabled()));

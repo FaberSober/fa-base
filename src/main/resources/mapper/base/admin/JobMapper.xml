@@ -4,8 +4,7 @@
 <mapper namespace="com.faber.api.base.admin.mapper.JobMapper">
 
     <sql id="activeJob">
-        id = #{record.jobId} AND deleted =
-        <choose><when test="_databaseId == 'postgre'">false</when><otherwise>0</otherwise></choose>
+        id = #{record.jobId} AND deleted = ${logicNotDeleted}
     </sql>
 
     <update id="incrementExecutionCount">
