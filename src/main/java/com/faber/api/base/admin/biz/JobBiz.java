@@ -138,7 +138,7 @@ public class JobBiz extends BaseBiz<JobMapper, Job> {
         var annotations = new java.util.HashMap<String, FaJob>();
         for (var type : RegisteredJobService.registeredTypes()) annotations.put(type.getName(), type.getAnnotation(FaJob.class));
         var now = new Date();
-        return baseMapper.selectList(new QueryWrapper<Job>().select("id", "job_type", "clazz_path", "cron", "status"))
+        return baseMapper.selectList(new QueryWrapper<Job>().select("id", "job_type", "clazz_path", "job_desc", "cron", "status"))
                 .stream().map(job -> timelineGroup(job, annotations, now)).toList();
     }
 
@@ -155,7 +155,8 @@ public class JobBiz extends BaseBiz<JobMapper, Job> {
                 next = cron.getTimeAfter(now);
             } catch (ParseException | java.time.DateTimeException ignored) { }
         }
-        return new com.faber.api.base.admin.vo.ret.JobTimelineGroup(job.getId(), group, next == null ? null : next.toInstant().toString());
+        return new com.faber.api.base.admin.vo.ret.JobTimelineGroup(job.getId(), group, next == null ? null : next.toInstant().toString(),
+                Integer.valueOf(1).equals(job.getJobType()) ? null : job.getClazzPath(), job.getJobDesc(), job.getStatus());
     }
 
     @Override
