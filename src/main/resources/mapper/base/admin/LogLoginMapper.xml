@@ -6,7 +6,7 @@
     <select id="countByDay" databaseId="oracle" parameterType="map" resultType="com.faber.core.vo.chart.ChartSeriesVo">
         SELECT CAST(crt_time AS DATE) AS name, count(*) AS value
          FROM base_log_login
-        WHERE deleted = 0
+        WHERE deleted = ${logicNotDeleted}
           AND crt_time &gt;= #{startDate}
           AND crt_time &lt;= #{endDate}
         group by name
@@ -16,7 +16,7 @@
     <select id="countByDay" parameterType="map" resultType="com.faber.core.vo.chart.ChartSeriesVo">
         SELECT CAST(crt_time AS DATE) AS name, count(*) AS value
          FROM base_log_login
-        WHERE deleted = false
+        WHERE deleted = ${logicNotDeleted}
           AND crt_time &gt;= #{startDate}
           AND crt_time &lt;= #{endDate}
         group by name
@@ -26,7 +26,7 @@
     <select id="countByPro" databaseId="oracle" parameterType="map" resultType="com.faber.core.vo.chart.ChartSeriesVo">
         SELECT pro AS name, count(*) AS value
          FROM base_log_login
-        WHERE deleted = 0
+        WHERE deleted = ${logicNotDeleted}
           AND pro IS NOT NULL
           AND pro &lt;&gt; ''
           AND pro &lt;&gt; '本地'
@@ -38,7 +38,7 @@
     <select id="countByPro" parameterType="map" resultType="com.faber.core.vo.chart.ChartSeriesVo">
         SELECT pro AS name, count(*) AS value
          FROM base_log_login
-        WHERE deleted = false
+        WHERE deleted = ${logicNotDeleted}
           AND pro IS NOT NULL
           AND pro &lt;&gt; ''
           AND pro &lt;&gt; '本地'

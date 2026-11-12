@@ -70,6 +70,10 @@ class JobFlowRunPersistenceTest {
 
         MybatisConfiguration configuration = new MybatisConfiguration();
         configuration.setDatabaseId("postgre");
+        var variables = new java.util.Properties();
+        variables.setProperty("logicNotDeleted", "false");
+        variables.setProperty("logicDeleted", "true");
+        configuration.setVariables(variables);
         configuration.setMapUnderscoreToCamelCase(true);
         configuration.setJdbcTypeForNull(JdbcType.NULL);
         configuration.setDefaultEnumTypeHandler(CompositeEnumTypeHandler.class);
