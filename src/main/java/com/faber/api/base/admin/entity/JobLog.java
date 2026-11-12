@@ -31,8 +31,19 @@ public class JobLog implements Serializable {
     private Integer id;
 
     @SqlEquals
-    @ExcelProperty("任务ID")
+    @ExcelProperty("任务配置ID（无独立配置的节点为空）")
     private Integer jobId;
+
+    @ExcelProperty("本轮任务类型:0普通/1流程")
+    private Integer jobType;
+    @ExcelProperty("触发来源:0历史或未知/1手动/2Cron/3流程节点")
+    private Integer triggerSource;
+    @ExcelProperty("本轮流程定义版本ID（仅流程整体日志）")
+    private Integer definitionVersionId;
+    @ExcelProperty("执行类路径快照")
+    private String clazzPath;
+    @ExcelProperty("任务名称快照")
+    private String jobName;
 
     @ExcelProperty("创建时间")
     private Date beginTime;
@@ -40,10 +51,10 @@ public class JobLog implements Serializable {
     @ExcelProperty("结束时间")
     private Date endTime;
 
-    @ExcelProperty("执行结果：1-执行中/2-成功/9-失败")
+    @ExcelProperty("执行结果:1执行中/2成功/3停止中/7已停止/8未确认/9失败")
     private JobLogStatusEnum status;
 
-    @ExcelProperty("执行花费时间")
+    @ExcelProperty("执行耗时(秒)")
     private Long duration;
 
     @ExcelProperty("错误日志")
@@ -51,5 +62,17 @@ public class JobLog implements Serializable {
 
     @ExcelProperty("日志相对路径")
     private String logPath;
+
+    @ExcelProperty("主流程返回时间")
+    private Date dispatchEndTime;
+
+    @ExcelProperty("触发耗时(ms)")
+    private Long dispatchDurationMs;
+
+    @ExcelProperty("总耗时(ms)")
+    private Long durationMs;
+
+    @ExcelProperty("统计口径:0旧/1完整/2未确认")
+    private Integer trackingVersion;
 
 }

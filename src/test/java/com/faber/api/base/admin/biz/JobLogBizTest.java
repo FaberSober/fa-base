@@ -41,6 +41,7 @@ class JobLogBizTest {
         setting.getJobLog().setRootPath(directory.toString());
         files = new JobLogFileService(setting);
         biz = spy(new JobLogBiz());
+        ReflectionTestUtils.setField(biz, "flowNodeRuns", mock(com.faber.api.base.admin.mapper.JobFlowNodeRunMapper.class));
         jobMapper = mock(JobMapper.class);
         mapper = mock(JobLogMapper.class);
         ReflectionTestUtils.setField(biz, "jobMapper", jobMapper);
@@ -181,6 +182,19 @@ class JobLogBizTest {
             assertEquals(1_000_052L, header.getVer());
             assertEquals("V1.0.52", header.getVerNo());
         }
+    }
+
+    @Test
+    void unconfirmedClosedLogsCanExpireWithoutInventingABusinessEndTime() throws Exception {
+        Instant old = Instant.now().minus(40, ChronoUnit.DAYS);
+        JobLog record = record(8, JobLogStatusEnum.UNCONFIRMED);
+        record.setDispatchEndTime(Date.from(old));
+        try (var execution = files.open(record)) { record.setLogPath(execution.getRelativePath()); }
+        Files.setLastModifiedTime(files.resolve(record.getLogPath()), FileTime.from(old));
+        doReturn(record).when(biz).getById(8);
+        assertEquals(1, biz.cleanupExpiredFiles());
+        assertNull(record.getEndTime());
+        assertFalse(Files.exists(files.resolve(record.getLogPath())));
     }
 
     private JobLog record(int id, JobLogStatusEnum status) {

@@ -3,4 +3,108 @@
 
 <mapper namespace="com.faber.api.base.admin.mapper.JobLogMapper">
 
+    <select id="calendar" resultType="com.faber.api.base.admin.vo.ret.JobCalendarDay">
+        SELECT CAST(begin_time AS DATE) AS date, COUNT(*) AS total,
+               SUM(CASE WHEN status = 2 THEN 1 ELSE 0 END) AS success,
+               SUM(CASE WHEN status = 9 THEN 1 ELSE 0 END) AS failed
+        FROM base_job_log
+        WHERE begin_time &gt;= #{start} AND begin_time &lt; #{end}
+          AND (trigger_source IS NULL OR trigger_source != 3)
+        GROUP BY CAST(begin_time AS DATE)
+        ORDER BY CAST(begin_time AS DATE)
+    </select>
+
+    <sql id="timelineFrom">
+        FROM base_job_log l LEFT JOIN base_job j ON j.id = l.job_id
+        WHERE l.begin_time &gt;= #{start} AND l.begin_time &lt; #{end}
+          AND (l.trigger_source IS NULL OR l.trigger_source != 3)
+          <if test="type != null">AND COALESCE(l.job_type, j.job_type) = #{type}</if>
+          <if test="status != null">AND l.status = #{status}</if>
+          <if test="keyword != null">AND COALESCE(l.job_name, j.job_name, l.clazz_path) LIKE CONCAT('%', #{keyword}, '%') ESCAPE '!'</if>
+    </sql>
+
+    <!-- 只聚合窗口内开始并结束的终态记录；跨窗口和运行中的记录保留明细。 -->
+    <sql id="aggregatable">
+        l.begin_time &gt;= #{start} AND COALESCE(l.status, 0) NOT IN (1, 3)
+        AND (l.end_time IS NULL OR l.end_time &lt; #{end})
+    </sql>
+
+    <select id="timelineHeavyJobs" resultType="java.lang.Integer">
+        SELECT l.job_id
+        <include refid="timelineFrom"/>
+          AND l.job_id IS NOT NULL
+          AND <include refid="aggregatable"/>
+        GROUP BY l.job_id
+        HAVING COUNT(*) &gt; #{threshold}
+    </select>
+
+    <select id="timeline" resultType="com.faber.api.base.admin.vo.ret.JobTimelineEntry">
+        SELECT l.id, l.job_id AS jobId, COALESCE(l.job_name, j.job_name, l.clazz_path) AS jobName,
+               l.begin_time AS beginTime, l.end_time AS endTime, l.duration_ms AS durationMs,
+               l.duration, l.status, COALESCE(l.job_type, j.job_type) AS jobType, j.cron
+        FROM base_job_log l LEFT JOIN base_job j ON j.id = l.job_id
+        WHERE l.begin_time &lt; #{end}
+          AND (l.begin_time &gt;= #{start}
+            OR (l.status IN (1, 3) AND #{now} &gt; #{start})
+            OR (COALESCE(l.status, 0) NOT IN (1, 3) AND l.end_time &gt; #{start}))
+          AND (l.trigger_source IS NULL OR l.trigger_source != 3)
+          <if test="type != null">AND COALESCE(l.job_type, j.job_type) = #{type}</if>
+          <if test="status != null">AND l.status = #{status}</if>
+          <if test="keyword != null">AND COALESCE(l.job_name, j.job_name, l.clazz_path) LIKE CONCAT('%', #{keyword}, '%') ESCAPE '!'</if>
+        <if test="excludeJobIds != null and excludeJobIds.size() &gt; 0">
+          AND (l.job_id IS NULL OR l.job_id NOT IN
+            <foreach collection="excludeJobIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+            OR NOT (<include refid="aggregatable"/>))
+        </if>
+        ORDER BY l.begin_time, l.id
+    </select>
+
+    <!-- 15 分钟桶序号；EXTRACT(... FROM ...) 在 MySQL、PostgreSQL 下写法一致 -->
+    <sql id="bucketExpr">FLOOR((EXTRACT(HOUR FROM l.begin_time) * 60 + EXTRACT(MINUTE FROM l.begin_time)) / 15)</sql>
+
+    <select id="timelineBuckets" resultType="com.faber.api.base.admin.vo.ret.JobTimelineBucket">
+        SELECT l.job_id AS jobId, MAX(COALESCE(l.job_name, j.job_name, l.clazz_path)) AS jobName,
+               MAX(COALESCE(l.job_type, j.job_type)) AS jobType, MAX(j.cron) AS cron,
+               <include refid="bucketExpr"/> AS bucket,
+               COUNT(*) AS total,
+               SUM(CASE WHEN l.status = 9 THEN 1 ELSE 0 END) AS failed
+        <include refid="timelineFrom"/>
+          AND <include refid="aggregatable"/>
+          AND l.job_id IN
+          <foreach collection="jobIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        GROUP BY l.job_id, <include refid="bucketExpr"/>
+        ORDER BY l.job_id, <include refid="bucketExpr"/>
+    </select>
+
+    <select id="timelineStats" resultType="com.faber.api.base.admin.vo.ret.JobTimelineStats">
+        SELECT COUNT(*) AS total,
+               COALESCE(SUM(CASE WHEN l.status = 2 THEN 1 ELSE 0 END), 0) AS success,
+               COALESCE(SUM(CASE WHEN l.status = 9 THEN 1 ELSE 0 END), 0) AS failed,
+               COALESCE(SUM(CASE WHEN l.status NOT IN (1, 3) THEN 1 ELSE 0 END), 0) AS finished,
+               ROUND(AVG(COALESCE(l.duration_ms, l.duration * 1000))) AS avgDurationMs,
+               MAX(COALESCE(l.duration_ms, l.duration * 1000)) AS maxDurationMs
+        <include refid="timelineFrom"/>
+    </select>
+
+    <select id="recentSuccessAverage" resultType="java.lang.Long">
+        SELECT ROUND(AVG(durationMs)) FROM (
+          SELECT COALESCE(duration_ms, duration * 1000) AS durationMs
+          FROM base_job_log WHERE job_id = #{jobId} AND status = 2
+          ORDER BY begin_time DESC, id DESC LIMIT 20
+        ) recent
+    </select>
+
+    <update id="publishDispatch">
+        UPDATE base_job_log SET dispatch_end_time = #{record.dispatchEndTime},
+            dispatch_duration_ms = #{record.dispatchDurationMs}
+        WHERE id = #{record.id} AND status = 1 AND dispatch_end_time IS NULL
+    </update>
+
+    <update id="finishExecution">
+        UPDATE base_job_log SET end_time = #{record.endTime}, duration = #{record.duration},
+            duration_ms = #{record.durationMs}, dispatch_end_time = #{record.dispatchEndTime},
+            dispatch_duration_ms = #{record.dispatchDurationMs}, status = #{record.status.value},
+            err_msg = #{record.errMsg}, tracking_version = #{record.trackingVersion}
+        WHERE id = #{record.id} AND (status = 1 OR (job_type = 1 AND status = 3))
+    </update>
 </mapper>

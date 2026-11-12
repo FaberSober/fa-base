@@ -1,8 +1,16 @@
 package com.faber.api.base.admin.rest;
 
+import com.faber.api.base.admin.vo.ret.JobFlowHistoryStats;
+import com.faber.core.vo.msg.TableRet;
+import com.faber.api.base.admin.vo.req.JobFlowHistoryQuery;
 import cn.hutool.core.map.MapUtil;
 import com.faber.api.base.admin.biz.JobBiz;
 import com.faber.api.base.admin.entity.Job;
+import com.faber.api.base.admin.flow.JobFlowPreflight;
+import com.faber.api.base.admin.flow.JobFlowRunner;
+import com.faber.api.base.admin.flow.JobFlowRunView;
+import com.faber.api.base.admin.entity.JobLog;
+import jakarta.annotation.Resource;
 import com.faber.core.annotation.FaLogBiz;
 import com.faber.core.annotation.FaLogOpr;
 import com.faber.core.config.annotation.IgnoreUserToken;
@@ -20,6 +28,83 @@ import java.util.Map;
 @Controller
 @RequestMapping("/api/base/admin/job")
 public class JobController extends BaseController<JobBiz, Job, Integer> {
+
+    @Resource private JobFlowRunner flowRunner;
+    @Resource private com.faber.api.base.admin.biz.JobVisualPlanService visualPlanService;
+
+    @GetMapping("/visual/plan")
+    @ResponseBody
+    public Ret<com.faber.api.base.admin.vo.ret.JobVisualPlan> visualPlan(@RequestParam String date, @RequestParam(required = false) Integer type, @RequestParam(required = false) String keyword) {
+        return ok(visualPlanService.plan(date, type, keyword));
+    }
+
+    @GetMapping("/visual/plan/calendar")
+    @ResponseBody
+    public Ret<List<java.time.LocalDate>> visualPlanCalendar(@RequestParam String month) {
+        return ok(visualPlanService.calendar(month));
+    }
+
+    @GetMapping("/visual/calendar")
+    @ResponseBody
+    public Ret<List<com.faber.api.base.admin.vo.ret.JobCalendarDay>> visualCalendar(@RequestParam String month) {
+        return ok(baseBiz.visualCalendar(month));
+    }
+
+    @GetMapping("/visual/timeline")
+    @ResponseBody
+    public Ret<com.faber.api.base.admin.vo.ret.JobTimeline> visualTimeline(@RequestParam String date, @RequestParam(required = false) Integer type,
+            @RequestParam(required = false) Integer status, @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Integer windowStart, @RequestParam(required = false) Integer windowEnd) {
+        return ok(baseBiz.visualTimeline(date, type, status, keyword, windowStart, windowEnd));
+    }
+
+    @GetMapping("/getRegisteredJobs")
+    @ResponseBody
+    public Ret<List<com.faber.api.base.admin.vo.ret.RegisteredJobVo>> getRegisteredJobs() {
+        return ok(baseBiz.getRegisteredJobs());
+    }
+
+    @FaLogOpr("手动执行流程")
+    @PostMapping("/runFlow/{id}")
+    @ResponseBody
+    public Ret<JobFlowRunView> runFlow(@PathVariable int id) { return ok(flowRunner.start(id)); }
+
+    @FaLogOpr("核对流程运行状态")
+    @PostMapping("/reconcileFlow/{logId}")
+    @ResponseBody
+    public Ret<JobFlowRunView> reconcileFlow(@PathVariable int logId, @RequestParam int jobId) { return ok(flowRunner.reconcile(logId, jobId)); }
+
+    @FaLogOpr("停止当前流程")
+    @PostMapping("/stopFlow/{logId}")
+    @ResponseBody
+    public Ret<JobFlowRunView> stopFlow(@PathVariable int logId, @RequestParam int jobId) { return ok(flowRunner.stop(logId, jobId)); }
+
+    @GetMapping("/flowRun/{logId}")
+    @ResponseBody
+    public Ret<JobFlowRunView> flowRun(@PathVariable int logId, @RequestParam(required = false) Integer jobId) { return ok(flowRunner.view(logId, jobId)); }
+
+    @PostMapping("/flowRunsStats/{jobId}")
+    @ResponseBody
+    public Ret<JobFlowHistoryStats> flowRunsStats(@PathVariable int jobId, @RequestBody JobFlowHistoryQuery request) {
+        return ok(flowRunner.historyStats(jobId, request));
+    }
+
+    @PostMapping("/flowRunsPage/{jobId}")
+    @ResponseBody
+    public TableRet<JobLog> flowRunsPage(@PathVariable int jobId, @RequestBody JobFlowHistoryQuery request) {
+        return flowRunner.historyPage(jobId, request);
+    }
+
+    @GetMapping("/flowRuns/{jobId}")
+    @ResponseBody
+    public Ret<List<JobLog>> flowRuns(@PathVariable int jobId) { return ok(flowRunner.history(jobId)); }
+
+    @FaLogOpr("流程运行前检查")
+    @GetMapping("/preflightFlow/{id}")
+    @ResponseBody
+    public Ret<JobFlowPreflight> preflightFlow(@PathVariable int id) {
+        return ok(baseBiz.preflightFlow(id));
+    }
 
     @FaLogOpr("立即执行")
     @GetMapping("/runOneTime/{id}")

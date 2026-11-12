@@ -4,8 +4,11 @@ import com.faber.api.base.admin.entity.JobLog;
 import com.faber.api.base.admin.entity.Job;
 import com.faber.api.base.admin.enums.JobLogStatusEnum;
 import com.faber.api.base.admin.mapper.JobMapper;
+import com.faber.api.base.admin.mapper.JobFlowNodeRunMapper;
+import com.faber.api.base.admin.entity.JobFlowNodeRun;
 import com.faber.api.base.admin.mapper.JobLogMapper;
 import com.faber.api.base.admin.vo.ret.JobLogReadVo;
+import com.faber.api.base.admin.vo.ret.JobFlowLogOrigin;
 import com.faber.config.quartz.logging.JobLogFileService;
 import com.faber.core.constant.FaSetting;
 import com.faber.core.exception.BuzzException;
@@ -16,6 +19,7 @@ import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
 import java.io.Serializable;
@@ -25,6 +29,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Collection;
+import java.util.Date;
 import java.util.List;
 
 /**
@@ -38,15 +43,55 @@ import java.util.List;
 @Slf4j
 public class JobLogBiz extends BaseBiz<JobLogMapper, JobLog> {
     @Resource private JobMapper jobMapper;
+    @Resource private JobFlowNodeRunMapper flowNodeRuns;
     @Resource private JobLogFileService logFiles;
     @Resource private FaSetting faSetting;
 
+    /** 开始记录和主表计数属于同一事务，避免只有日志或只有计数。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void beginExecution(JobLog record) {
+        if (!save(record)) throw new IllegalStateException("登记任务执行失败");
+        if (record.getJobId() == null) return;
+        if (jobMapper.incrementExecutionCount(record) != 1) {
+            throw new IllegalStateException("任务不存在或已删除");
+        }
+        jobMapper.publishStart(record);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void recordDispatch(JobLog record) {
+        if (baseMapper.publishDispatch(record) == 1 && record.getJobId() != null) jobMapper.publishDispatch(record);
+    }
+
+    /** 条件终态更新是唯一累计入口；重复回调、重试不重复计数。 */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean finishExecution(JobLog record) {
+        if (record.getStatus() == null || (record.getStatus() == JobLogStatusEnum.DOING || record.getStatus() == JobLogStatusEnum.STOPPING)) {
+            throw new IllegalArgumentException("任务尚未结束");
+        }
+        if (baseMapper.finishExecution(record) != 1) return false;
+        if (record.getJobId() != null) {
+            jobMapper.incrementFinishedStats(record);
+            jobMapper.publishFinish(record);
+        }
+        return true;
+    }
+
     /** 开关按每次执行快照；日志设施故障不影响任务本身。 */
     public JobLogFileService.ExecutionLog openExecutionLog(JobLog record) {
+        try {
+            Job job = record.getJobId() == null ? null : jobMapper.selectById(record.getJobId());
+            return openExecutionLog(record, job != null && Boolean.TRUE.equals(job.getDetailLogEnabled()));
+        } catch (Exception e) {
+            log.error("读取任务详细日志配置失败，执行记录：{}", record.getId(), e);
+            return null;
+        }
+    }
+
+    public JobLogFileService.ExecutionLog openExecutionLog(JobLog record, boolean detailLogEnabled) {
         JobLogFileService.ExecutionLog execution = null;
         try {
-            Job job = jobMapper.selectById(record.getJobId());
-            if (job == null || !Boolean.TRUE.equals(job.getDetailLogEnabled())) return null;
+            if (!detailLogEnabled) return null;
             execution = logFiles.open(record);
             record.setLogPath(execution.getRelativePath());
             if (!updateById(record)) throw new IllegalStateException("登记任务日志路径失败");
@@ -59,12 +104,24 @@ public class JobLogBiz extends BaseBiz<JobLogMapper, JobLog> {
         }
     }
 
+    /** 归属只由服务端节点关联确定；同类任务的不同节点不得混淆。 */
+    public JobFlowLogOrigin flowOrigin(Integer id) {
+        requireRecord(id);
+        JobFlowNodeRun node = flowNodeRuns.selectOne(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<JobFlowNodeRun>()
+                .eq("job_log_id", id));
+        if (node == null) return null;
+        JobLog parent = getById(node.getFlowLogId());
+        if (parent == null || !Integer.valueOf(1).equals(parent.getJobType()) || parent.getJobId() == null)
+            throw new NoDataException();
+        return new JobFlowLogOrigin(parent.getJobId(), parent.getId(), node.getNodeId(), node.getNodeName(), parent.getJobName());
+    }
+
     public JobLogReadVo readLog(Integer id, long offset, int maxBytes) {
         // 必须先读取状态，再读取文件，避免 EOF 与终态之间的竞态漏掉最后日志。
         JobLog record = requireRecord(id);
         try {
             JobLogReadVo result = logFiles.read(record.getLogPath(), offset, maxBytes,
-                    record.getStatus() != JobLogStatusEnum.DOING);
+                    (record.getStatus() != JobLogStatusEnum.DOING && record.getStatus() != JobLogStatusEnum.STOPPING));
             result.setStatus(record.getStatus());
             return result;
         } catch (IOException e) {
@@ -90,8 +147,13 @@ public class JobLogBiz extends BaseBiz<JobLogMapper, JobLog> {
         return logFiles.cleanup(cutoff, (id, relativePath) -> {
             JobLog record = getById(id);
             if (record == null || !relativePath.equals(record.getLogPath())) return true;
-            return record.getStatus() != JobLogStatusEnum.DOING && record.getEndTime() != null
-                    && record.getEndTime().toInstant().isBefore(cutoff);
+            Date retentionEnd = record.getEndTime();
+            // 未确认记录没有真实业务结束时间；文件服务还会校验文件最后写入时间。
+            if (record.getStatus() == JobLogStatusEnum.UNCONFIRMED && retentionEnd == null) {
+                retentionEnd = record.getDispatchEndTime();
+            }
+            return (record.getStatus() != JobLogStatusEnum.DOING && record.getStatus() != JobLogStatusEnum.STOPPING) && retentionEnd != null
+                    && retentionEnd.toInstant().isBefore(cutoff);
         });
     }
 
@@ -102,7 +164,12 @@ public class JobLogBiz extends BaseBiz<JobLogMapper, JobLog> {
     }
 
     private void checkRemovable(Collection<JobLog> records) {
-        if (records.stream().anyMatch(record -> record.getStatus() == JobLogStatusEnum.DOING)) {
+        if (records.stream().anyMatch(record -> Integer.valueOf(1).equals(record.getJobType())
+                || flowNodeRuns.selectCount(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<JobFlowNodeRun>()
+                        .eq(JobFlowNodeRun::getJobLogId, record.getId())) > 0)) {
+            throw new BuzzException("流程关联日志暂不支持删除");
+        }
+        if (records.stream().anyMatch(record -> (record.getStatus() == JobLogStatusEnum.DOING || record.getStatus() == JobLogStatusEnum.STOPPING))) {
             throw new BuzzException("任务执行中，请结束后再删除执行记录");
         }
     }
