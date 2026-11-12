@@ -31,6 +31,7 @@ public class JobVisualPlanService {
         var now = Instant.now(); var zone = ZoneId.systemDefault();
         var result = new ArrayList<JobVisualPlan.Item>();
         var frequencies = new HashMap<String, Double>();
+        var activity = new JobActivityCollector();
         for (var job : jobs.selectList(null)) {
             if (!Boolean.TRUE.equals(job.getStatus())) continue;
             if (type != null && !Objects.equals(type, job.getJobType() == null ? 0 : job.getJobType())) continue;
@@ -39,6 +40,8 @@ public class JobVisualPlanService {
             if (points.isEmpty()) continue;
             frequencies.computeIfAbsent(job.getCron(), cron -> dailyFrequency(cron, day, zone));
             Long duration = logs.recentSuccessAverage(job.getId());
+            long durationSeconds = duration == null ? 0 : Math.min(86400, Math.max(0, (long) Math.ceil(duration / 1000.0)));
+            for (int second : points) activity.add("job:" + job.getId(), job.getJobName(), second, second + durationSeconds);
             int[] counts = new int[96];
             for (int second : points) counts[Math.min(95, second / 900)]++;
             if (points.size() > 2000) {
@@ -46,7 +49,7 @@ public class JobVisualPlanService {
                     result.add(item(job, i * 900, (i + 1) * 900, duration, counts[i]));
             } else for (int second : points) result.add(item(job, second, second, duration, 1));
         }
-        return new JobVisualPlan(result, frequencies);
+        return new JobVisualPlan(result, frequencies, activity.result());
     }
 
     private static JobVisualPlan.Item item(Job job, int start, int end, Long duration, int count) {

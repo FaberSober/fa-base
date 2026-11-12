@@ -120,8 +120,16 @@ public class JobBiz extends BaseBiz<JobMapper, Job> {
                 .toList() : java.util.List.<com.faber.api.base.admin.vo.ret.JobTimeline.Task>of();
         for (var task : tasks) if (task.cron() != null)
             frequencies.computeIfAbsent(task.cron(), cron -> JobVisualPlanService.dailyFrequency(cron, day, zone));
+        var activityEntries = heavyJobs.isEmpty() ? entries : jobLogMapper.timeline(winStart, winEnd, type, status, like, java.util.List.of(), now);
+        var activity = new JobActivityCollector();
+        for (var entry : activityEntries) {
+            var effectiveEnd = java.util.Objects.equals(entry.getStatus(), 1) || java.util.Objects.equals(entry.getStatus(), 3) ? now : entry.getEndTime();
+            long begin = Math.floorDiv(java.time.Duration.between(start, entry.getBeginTime()).toMillis(), 1000);
+            long finish = effectiveEnd == null ? begin : Math.floorDiv(java.time.Duration.between(start, effectiveEnd).toMillis() + 999, 1000);
+            activity.add(entry.getJobId() == null ? "log:" + entry.getId() : "job:" + entry.getJobId(), entry.getJobName(), begin, finish);
+        }
         return new com.faber.api.base.admin.vo.ret.JobTimeline(now, entries, buckets,
-                jobLogMapper.timelineStats(start, end, type, status, like), frequencies, tasks);
+                jobLogMapper.timelineStats(start, end, type, status, like), frequencies, tasks, activity.result());
     }
 
     /** 按已注册任务类的注解分组；下次时间按任务 Cron 和注解时区估算。 */

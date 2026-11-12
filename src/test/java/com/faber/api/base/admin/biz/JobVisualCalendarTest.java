@@ -71,6 +71,31 @@ class JobVisualCalendarTest {
         assertNull(JobBiz.timelineGroup(job, annotations, now).nextFireTime());
     }
 
+    @Test void activityUsesUnaggregatedExecutionsForHeavyJobs() {
+        var mapper = mock(JobLogMapper.class); var biz = new JobBiz();
+        ReflectionTestUtils.setField(biz, "jobLogMapper", mapper);
+        var entry = new com.faber.api.base.admin.vo.ret.JobTimelineEntry();
+        entry.setId(1); entry.setJobId(7); entry.setJobName("高频任务"); entry.setStatus(2);
+        entry.setBeginTime(LocalDateTime.of(2024, 2, 29, 8, 1)); entry.setEndTime(LocalDateTime.of(2024, 2, 29, 8, 2));
+        when(mapper.timelineHeavyJobs(any(), any(), isNull(), isNull(), isNull(), eq(40))).thenReturn(List.of(7));
+        when(mapper.timeline(any(), any(), isNull(), isNull(), isNull(), eq(List.of()), any())).thenReturn(List.of(entry));
+        var result = biz.visualTimeline("2024-02-29", null, null, null);
+        assertEquals("job:7", result.activity().get(0).key());
+        assertEquals(List.of(481), result.activity().get(0).minutes());
+    }
+
+    @Test void activityDeduplicatesMinutesAndClipsDayBounds() {
+        var activity = new JobActivityCollector();
+        activity.add("job:1", "A", 0, 61);
+        activity.add("job:1", "A", 60, 120);
+        activity.add("job:2", "B", -60, 0);
+        activity.add("job:2", "B", 86399, 86410);
+        var rows = activity.result();
+        assertEquals(List.of(0, 1), rows.get(0).minutes());
+        assertEquals(List.of(1439), rows.get(1).minutes());
+        assertEquals("job:2", rows.get(1).key());
+    }
+
     @Test void groupsRealLogsAndExcludesNodes() throws Exception {
         var ds = new JdbcDataSource(); ds.setURL("jdbc:h2:mem:calendar;DB_CLOSE_DELAY=-1");
         try (var connection = ds.getConnection(); var sql = connection.createStatement()) {

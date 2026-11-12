@@ -72,6 +72,7 @@ class JobVisualPlanTest {
         var result = response.items();
         assertEquals(86400.0, response.frequencies().get("* * * * * ?"));
         assertEquals(96, result.size());
+        assertEquals(1440, response.activity().get(0).minutes().size());
         assertEquals(86400, result.stream().mapToInt(item -> item.count()).sum());
         assertFalse(result.get(0).paused()); assertEquals(1234L, result.get(0).durationMs());
         assertTrue(result.stream().allMatch(item -> item.jobId() == 7));
