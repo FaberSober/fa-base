@@ -27,7 +27,9 @@ import jakarta.annotation.Resource;
 import javax.sql.DataSource;
 import java.io.IOException;
 import java.io.Serializable;
+import java.sql.CallableStatement;
 import java.sql.Connection;
+import java.sql.Types;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -499,13 +501,13 @@ public class SystemUpdateLogBiz extends BaseBiz<SystemUpdateLogMapper, SystemUpd
     }
 
     private void acquireOracleDbInitLock(Connection conn, String lockName) throws SQLException {
-        try (PreparedStatement statement = conn.prepareStatement("SELECT DBMS_LOCK.REQUEST(?, 6, ?) FROM DUAL")) {
-            statement.setInt(1, toOracleLockId(lockName));
-            statement.setInt(2, DB_INIT_LOCK_TIMEOUT_SECONDS);
-            try (ResultSet resultSet = statement.executeQuery()) {
-                if (!resultSet.next() || resultSet.getInt(1) != 0) {
-                    throw new IllegalStateException("获取 Oracle 数据库初始化锁失败：" + lockName);
-                }
+        try (CallableStatement statement = conn.prepareCall("{? = call DBMS_LOCK.REQUEST(?, 6, ?)}")) {
+            statement.registerOutParameter(1, Types.INTEGER);
+            statement.setInt(2, toOracleLockId(lockName));
+            statement.setInt(3, DB_INIT_LOCK_TIMEOUT_SECONDS);
+            statement.execute();
+            if (statement.getInt(1) != 0) {
+                throw new IllegalStateException("获取 Oracle 数据库初始化锁失败：" + lockName);
             }
         }
     }
@@ -541,9 +543,13 @@ public class SystemUpdateLogBiz extends BaseBiz<SystemUpdateLogMapper, SystemUpd
     }
 
     private void releaseOracleDbInitLock(Connection conn, String lockName) {
-        try (PreparedStatement statement = conn.prepareStatement("SELECT DBMS_LOCK.RELEASE(?) FROM DUAL")) {
-            statement.setInt(1, toOracleLockId(lockName));
-            statement.executeQuery();
+        try (CallableStatement statement = conn.prepareCall("{? = call DBMS_LOCK.RELEASE(?)}")) {
+            statement.registerOutParameter(1, Types.INTEGER);
+            statement.setInt(2, toOracleLockId(lockName));
+            statement.execute();
+            if (statement.getInt(1) != 0) {
+                _logger.warn("释放 Oracle 数据库初始化锁失败：{}", lockName);
+            }
         } catch (SQLException e) {
             _logger.warn("释放 Oracle 数据库初始化锁失败：{}", lockName, e);
         }

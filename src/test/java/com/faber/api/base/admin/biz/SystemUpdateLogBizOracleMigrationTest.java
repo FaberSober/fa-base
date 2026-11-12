@@ -11,7 +11,9 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import javax.sql.DataSource;
+import java.sql.CallableStatement;
 import java.sql.Connection;
+import java.sql.Types;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
@@ -21,6 +23,26 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.*;
 
 class SystemUpdateLogBizOracleMigrationTest {
+
+    @Test
+    void shouldCallOracleLockThroughPlsqlAndRejectFailure() throws Exception {
+        var biz = new SystemUpdateLogBiz();
+        var connection = mock(Connection.class);
+        var request = mock(CallableStatement.class);
+        var release = mock(CallableStatement.class);
+        when(connection.prepareCall("{? = call DBMS_LOCK.REQUEST(?, 6, ?)}")).thenReturn(request);
+        when(connection.prepareCall("{? = call DBMS_LOCK.RELEASE(?)}")).thenReturn(release);
+        ReflectionTestUtils.invokeMethod(biz, "acquireDbInitLock", connection, "test", "oracle");
+        verify(request).registerOutParameter(1, Types.INTEGER);
+        verify(request).setInt(3, 120);
+        verify(request).execute();
+        ReflectionTestUtils.invokeMethod(biz, "releaseDbInitLock", connection, "test", "oracle");
+        verify(release).registerOutParameter(1, Types.INTEGER);
+        verify(release).execute();
+        when(request.getInt(1)).thenReturn(1);
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> ReflectionTestUtils.invokeMethod(biz, "acquireDbInitLock", connection, "test", "oracle"));
+    }
 
     @Test
     void shouldRecoverMissingEarlierOracleVersionsAfterVersion47() throws Exception {
