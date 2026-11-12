@@ -16,7 +16,7 @@ class OracleMigrationSqlTest {
 
     @ParameterizedTest
     @CsvSource({"41,25", "42,2", "43,7", "44,2", "45,3", "46,3", "47,6",
-            "48,20", "49,9", "50,3", "51,4", "52,4", "53,36", "54,50", "55,2"})
+            "48,20", "49,9", "50,3", "51,4", "52,4", "53,36", "54,54", "55,2"})
     void shouldPreserveOracleStatementsAndUseOracleDialect(int version, int statementCount) throws Exception {
         var header = new SystemUpdateLogBiz().loadAndValidateSqlHeaders("fa-base", "oracle").stream()
                 .filter(item -> item.getVer() == 1_000_000L + version).findFirst().orElseThrow();
@@ -25,6 +25,17 @@ class OracleMigrationSqlTest {
         when(connection.createStatement()).thenReturn(statement);
 
         SqlUtils.executeSql(connection, header.getSql());
+
+        if (version == 53) {
+            assertFalse(header.getSql().toUpperCase().contains("FETCH FIRST"));
+            assertEquals(4, header.getSql().split("DENSE_RANK FIRST", -1).length - 1);
+        }
+
+        if (version == 54) {
+            assertFalse(header.getSql().contains("AS IDENTITY"));
+            assertEquals(2, header.getSql().split("CREATE SEQUENCE", -1).length - 1);
+            assertEquals(2, header.getSql().split("CREATE OR REPLACE TRIGGER", -1).length - 1);
+        }
 
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         verify(statement, times(statementCount)).execute(sql.capture());

@@ -3,15 +3,17 @@
 
 <mapper namespace="com.faber.api.base.admin.mapper.JobLogMapper">
 
+    <sql id="calendarDate"><choose><when test="_databaseId == 'oracle'">TRUNC(begin_time)</when><otherwise>CAST(begin_time AS DATE)</otherwise></choose></sql>
+
     <select id="calendar" resultType="com.faber.api.base.admin.vo.ret.JobCalendarDay">
-        SELECT CAST(begin_time AS DATE) AS date, COUNT(*) AS total,
+        SELECT <include refid="calendarDate"/> AS <choose><when test="_databaseId == 'oracle'">"date"</when><otherwise>date</otherwise></choose>, COUNT(*) AS total,
                SUM(CASE WHEN status = 2 THEN 1 ELSE 0 END) AS success,
                SUM(CASE WHEN status = 9 THEN 1 ELSE 0 END) AS failed
         FROM base_job_log
         WHERE begin_time &gt;= #{start} AND begin_time &lt; #{end}
           AND (trigger_source IS NULL OR trigger_source != 3)
-        GROUP BY CAST(begin_time AS DATE)
-        ORDER BY CAST(begin_time AS DATE)
+        GROUP BY <include refid="calendarDate"/>
+        ORDER BY <include refid="calendarDate"/>
     </select>
 
     <sql id="timelineFrom">
@@ -20,7 +22,7 @@
           AND (l.trigger_source IS NULL OR l.trigger_source != 3)
           <if test="type != null">AND COALESCE(l.job_type, j.job_type) = #{type}</if>
           <if test="status != null">AND l.status = #{status}</if>
-          <if test="keyword != null">AND COALESCE(l.job_name, j.job_name, l.clazz_path) LIKE CONCAT('%', #{keyword}, '%') ESCAPE '!'</if>
+          <if test="keyword != null">AND COALESCE(l.job_name, j.job_name, l.clazz_path) LIKE CONCAT(CONCAT('%', #{keyword}), '%') ESCAPE '!'</if>
     </sql>
 
     <!-- 只聚合窗口内开始并结束的终态记录；跨窗口和运行中的记录保留明细。 -->
@@ -50,7 +52,7 @@
           AND (l.trigger_source IS NULL OR l.trigger_source != 3)
           <if test="type != null">AND COALESCE(l.job_type, j.job_type) = #{type}</if>
           <if test="status != null">AND l.status = #{status}</if>
-          <if test="keyword != null">AND COALESCE(l.job_name, j.job_name, l.clazz_path) LIKE CONCAT('%', #{keyword}, '%') ESCAPE '!'</if>
+          <if test="keyword != null">AND COALESCE(l.job_name, j.job_name, l.clazz_path) LIKE CONCAT(CONCAT('%', #{keyword}), '%') ESCAPE '!'</if>
         <if test="excludeJobIds != null and excludeJobIds.size() &gt; 0">
           AND (l.job_id IS NULL OR l.job_id NOT IN
             <foreach collection="excludeJobIds" item="id" open="(" separator="," close=")">#{id}</foreach>
@@ -59,8 +61,7 @@
         ORDER BY l.begin_time, l.id
     </select>
 
-    <!-- 15 分钟桶序号；EXTRACT(... FROM ...) 在 MySQL、PostgreSQL 下写法一致 -->
-    <sql id="bucketExpr">FLOOR((EXTRACT(HOUR FROM l.begin_time) * 60 + EXTRACT(MINUTE FROM l.begin_time)) / 15)</sql>
+    <sql id="bucketExpr"><choose><when test="_databaseId == 'oracle'">FLOOR((CAST(TO_CHAR(l.begin_time, 'HH24') AS INTEGER) * 60 + CAST(TO_CHAR(l.begin_time, 'MI') AS INTEGER)) / 15)</when><otherwise>FLOOR((EXTRACT(HOUR FROM l.begin_time) * 60 + EXTRACT(MINUTE FROM l.begin_time)) / 15)</otherwise></choose></sql>
 
     <select id="timelineBuckets" resultType="com.faber.api.base.admin.vo.ret.JobTimelineBucket">
         SELECT l.job_id AS jobId, MAX(COALESCE(l.job_name, j.job_name, l.clazz_path)) AS jobName,
@@ -90,8 +91,8 @@
         SELECT ROUND(AVG(durationMs)) FROM (
           SELECT COALESCE(duration_ms, duration * 1000) AS durationMs
           FROM base_job_log WHERE job_id = #{jobId} AND status = 2
-          ORDER BY begin_time DESC, id DESC LIMIT 20
-        ) recent
+          ORDER BY begin_time DESC, id DESC <if test="_databaseId != 'oracle'">LIMIT 20</if>
+        ) recent <if test="_databaseId == 'oracle'">WHERE ROWNUM &lt;= 20</if>
     </select>
 
     <update id="publishDispatch">

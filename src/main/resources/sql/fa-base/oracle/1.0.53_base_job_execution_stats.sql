@@ -126,20 +126,20 @@ SET execute_count = (
         SELECT COUNT(*) FROM base_job_log l WHERE l.job_id = base_job.id AND l.status = 9
     ),
     last_job_log_id = (
-        SELECT l.id FROM base_job_log l WHERE l.job_id = base_job.id
-        ORDER BY l.begin_time DESC, l.id DESC FETCH FIRST 1 ROWS ONLY
+        SELECT MAX(l.id) KEEP (DENSE_RANK FIRST ORDER BY l.begin_time DESC, l.id DESC)
+        FROM base_job_log l WHERE l.job_id = base_job.id
     ),
     last_execute_time = (
-        SELECT l.begin_time FROM base_job_log l WHERE l.job_id = base_job.id
-        ORDER BY l.begin_time DESC, l.id DESC FETCH FIRST 1 ROWS ONLY
+        SELECT MAX(l.begin_time) KEEP (DENSE_RANK FIRST ORDER BY l.begin_time DESC, l.id DESC)
+        FROM base_job_log l WHERE l.job_id = base_job.id
     ),
     last_end_time = (
-        SELECT l.end_time FROM base_job_log l WHERE l.job_id = base_job.id
-        ORDER BY l.begin_time DESC, l.id DESC FETCH FIRST 1 ROWS ONLY
+        SELECT MAX(l.end_time) KEEP (DENSE_RANK FIRST ORDER BY l.begin_time DESC, l.id DESC)
+        FROM base_job_log l WHERE l.job_id = base_job.id
     ),
     last_status = (
-        SELECT l.status FROM base_job_log l WHERE l.job_id = base_job.id
-        ORDER BY l.begin_time DESC, l.id DESC FETCH FIRST 1 ROWS ONLY
+        SELECT MAX(l.status) KEEP (DENSE_RANK FIRST ORDER BY l.begin_time DESC, l.id DESC)
+        FROM base_job_log l WHERE l.job_id = base_job.id
     ),
     last_tracking_version = CASE WHEN EXISTS (
         SELECT 1 FROM base_job_log l WHERE l.job_id = base_job.id

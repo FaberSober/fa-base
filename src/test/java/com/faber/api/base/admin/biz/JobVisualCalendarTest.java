@@ -94,6 +94,29 @@ class JobVisualCalendarTest {
         }
     }
 
+    @Test void oracleQueriesUseCompatibleSql() throws Exception {
+        var ds = new JdbcDataSource(); ds.setURL("jdbc:h2:mem:oracleJob;MODE=Oracle;DB_CLOSE_DELAY=-1");
+        try (var connection = ds.getConnection(); var sql = connection.createStatement()) {
+            sql.execute("CREATE TABLE base_job (id INT, job_name VARCHAR(255), job_type INT, cron VARCHAR(255))");
+            sql.execute("CREATE TABLE base_job_log (id INT, job_id INT, job_type INT, job_name VARCHAR(255), clazz_path VARCHAR(255), begin_time TIMESTAMP, end_time TIMESTAMP, duration_ms BIGINT, duration BIGINT, status INT, trigger_source INT)");
+            sql.execute("INSERT INTO base_job VALUES (1, 'task', 0, NULL)");
+            sql.execute("INSERT INTO base_job_log (id,job_id,begin_time,duration_ms,status) VALUES (1,1,TIMESTAMP '2024-02-01 01:15:00',1000,2)");
+        }
+        var config = new Configuration(new Environment("test", new JdbcTransactionFactory(), ds));
+        config.setDatabaseId("oracle");
+        try (var xml = getClass().getClassLoader().getResourceAsStream("mapper/base/admin/JobLogMapper.xml")) {
+            new XMLMapperBuilder(xml, config, "mapper/base/admin/JobLogMapper.xml", config.getSqlFragments()).parse();
+        }
+        var start = LocalDateTime.of(2024, 2, 1, 0, 0); var end = start.plusDays(1);
+        try (var session = new SqlSessionFactoryBuilder().build(config).openSession()) {
+            var mapper = session.getMapper(JobLogMapper.class);
+            assertEquals(LocalDate.of(2024, 2, 1), mapper.calendar(start, end).get(0).getDate());
+            assertEquals(1, mapper.timeline(start, end, null, null, "task", List.of(), end).size());
+            assertEquals(5, mapper.timelineBuckets(start, end, null, null, "task", List.of(1)).get(0).getBucket());
+            assertEquals(1000L, mapper.recentSuccessAverage(1));
+        }
+    }
+
     @Test void validatesWindowAndPassesThreshold() {
         var mapper = mock(JobLogMapper.class);
         var biz = new JobBiz();
