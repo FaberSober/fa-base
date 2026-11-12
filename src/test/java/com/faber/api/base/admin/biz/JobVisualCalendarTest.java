@@ -54,6 +54,23 @@ class JobVisualCalendarTest {
         verify(jobs, times(1)).selectList(any());
     }
 
+    @com.faber.core.annotation.FaJob(group = " 同步 ", timeZone = "Asia/Shanghai")
+    static class AnnotatedTask {}
+
+    @Test void groupUsesRegisteredAnnotationAndCronTimezone() {
+        var job = new Job(); job.setId(1); job.setClazzPath("known"); job.setCron("0 0 8 * * ?"); job.setStatus(true);
+        var annotations = java.util.Map.of("known", AnnotatedTask.class.getAnnotation(com.faber.core.annotation.FaJob.class));
+        var now = java.util.Date.from(java.time.Instant.parse("2026-11-11T00:00:00Z"));
+        var info = JobBiz.timelineGroup(job, annotations, now);
+        assertEquals("同步", info.group());
+        assertEquals("2026-11-12T00:00:00Z", info.nextFireTime());
+        job.setStatus(false); assertNull(JobBiz.timelineGroup(job, annotations, now).nextFireTime());
+        job.setJobType(1); assertEquals("", JobBiz.timelineGroup(job, annotations, now).group());
+        job.setJobType(0); job.setStatus(true); job.setClazzPath("missing");
+        assertEquals("", JobBiz.timelineGroup(job, annotations, now).group());
+        assertNull(JobBiz.timelineGroup(job, annotations, now).nextFireTime());
+    }
+
     @Test void groupsRealLogsAndExcludesNodes() throws Exception {
         var ds = new JdbcDataSource(); ds.setURL("jdbc:h2:mem:calendar;DB_CLOSE_DELAY=-1");
         try (var connection = ds.getConnection(); var sql = connection.createStatement()) {

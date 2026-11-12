@@ -124,6 +124,31 @@ public class JobBiz extends BaseBiz<JobMapper, Job> {
                 jobLogMapper.timelineStats(start, end, type, status, like), frequencies, tasks);
     }
 
+    /** 按已注册任务类的注解分组；下次时间按任务 Cron 和注解时区估算。 */
+    public List<com.faber.api.base.admin.vo.ret.JobTimelineGroup> visualGroups() {
+        var annotations = new java.util.HashMap<String, FaJob>();
+        for (var type : RegisteredJobService.registeredTypes()) annotations.put(type.getName(), type.getAnnotation(FaJob.class));
+        var now = new Date();
+        return baseMapper.selectList(new QueryWrapper<Job>().select("id", "job_type", "clazz_path", "cron", "status"))
+                .stream().map(job -> timelineGroup(job, annotations, now)).toList();
+    }
+
+    static com.faber.api.base.admin.vo.ret.JobTimelineGroup timelineGroup(Job job, java.util.Map<String, FaJob> annotations, Date now) {
+        var annotation = Integer.valueOf(1).equals(job.getJobType()) ? null : annotations.get(job.getClazzPath());
+        String group = annotation == null ? "" : annotation.group().trim();
+        Date next = null;
+        if (Boolean.TRUE.equals(job.getStatus()) && (Integer.valueOf(1).equals(job.getJobType()) || annotation != null)
+                && job.getCron() != null && CronExpression.isValidExpression(job.getCron())) {
+            try {
+                var cron = new CronExpression(job.getCron());
+                if (annotation != null && !annotation.timeZone().isBlank())
+                    cron.setTimeZone(java.util.TimeZone.getTimeZone(java.time.ZoneId.of(annotation.timeZone())));
+                next = cron.getTimeAfter(now);
+            } catch (ParseException | java.time.DateTimeException ignored) { }
+        }
+        return new com.faber.api.base.admin.vo.ret.JobTimelineGroup(job.getId(), group, next == null ? null : next.toInstant().toString());
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean save(Job job) {
