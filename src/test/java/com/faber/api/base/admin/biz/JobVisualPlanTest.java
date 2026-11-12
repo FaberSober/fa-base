@@ -82,7 +82,7 @@ class JobVisualPlanTest {
         assertEquals(86400, result.stream().mapToInt(item -> item.count()).sum());
         assertFalse(result.get(0).paused()); assertEquals(1234L, result.get(0).durationMs());
         assertTrue(result.stream().allMatch(item -> item.jobId() == 7));
-        assertTrue(service.calendar(day.toString().substring(0, 7)).contains(day));
+        assertTrue(service.calendar(day.toString().substring(0, 7)).isEmpty());
         assertTrue(service.plan(day.toString(), 1, null).items().isEmpty());
         when(mapper.selectList(isNull())).thenReturn(List.of(paused));
         assertTrue(service.plan(day.toString(), null, null).items().isEmpty());
@@ -109,6 +109,24 @@ class JobVisualPlanTest {
         var empty = new JobVisualPlanService(mapper, logs).plan(day.toString(), null, null).stats();
         assertEquals(0, empty.total()); assertEquals(0, empty.tasks());
         assertNull(empty.first()); assertNull(empty.avgDurationMs());
+    }
+
+    @Test void calendarMarksRestrictedDatesButNotDailySchedules() {
+        assertFalse(JobVisualPlanService.hasSpecialDates("0 * * * * ?"));
+        assertFalse(JobVisualPlanService.hasSpecialDates("0 0 12 1-31 JAN-DEC ?"));
+        assertFalse(JobVisualPlanService.hasSpecialDates("0 0 12 ? * SUN-SAT"));
+        assertTrue(JobVisualPlanService.hasSpecialDates("0 0 12 1 * ?"));
+        assertTrue(JobVisualPlanService.hasSpecialDates("0 0 12 ? * MON-FRI"));
+        assertTrue(JobVisualPlanService.hasSpecialDates("0 0 12 * JAN ?"));
+        assertFalse(JobVisualPlanService.hasSpecialDates("invalid"));
+        var jobs = mock(JobMapper.class); var logs = mock(JobLogMapper.class);
+        var day = LocalDate.now().plusDays(2);
+        var monthly = job("0 0 12 " + day.getDayOfMonth() + " * ?", true);
+        when(jobs.selectList(isNull())).thenReturn(List.of(job("0 * * * * ?", true), monthly));
+        var days = new JobVisualPlanService(jobs, logs).calendar(day.toString().substring(0, 7));
+        assertEquals(List.of(day), days);
+        monthly.setStatus(false);
+        assertTrue(new JobVisualPlanService(jobs, logs).calendar(day.toString().substring(0, 7)).isEmpty());
     }
 
     @Test void durationUsesOnlyTheLatestTwentySuccessfulExecutions() throws Exception {

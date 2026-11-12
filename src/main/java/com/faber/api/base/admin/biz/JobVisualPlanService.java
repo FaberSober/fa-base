@@ -144,6 +144,39 @@ public class JobVisualPlanService {
         } catch (RuntimeException e) { return null; }
     }
 
+    /** 仅日期字段限制了可运行日期的 Cron 产生计划角标。 */
+    static boolean hasSpecialDates(String expression) {
+        if (expression == null || !CronExpression.isValidExpression(expression)) return false;
+        var fields = expression.trim().toUpperCase(Locale.ROOT).split("\\s+");
+        return !coversAll(fields[3], 1, 31, null) || !coversAll(fields[4], 1, 12, "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC")
+                || !coversAll(fields[5], 1, 7, "SUN MON TUE WED THU FRI SAT") || (fields.length > 6 && !fields[6].equals("*"));
+    }
+
+    private static boolean coversAll(String expression, int min, int max, String labels) {
+        if (expression.equals("?") || expression.equals("*")) return true;
+        var names = labels == null ? new String[0] : labels.split(" ");
+        for (int i = 0; i < names.length; i++) expression = expression.replace(names[i], Integer.toString(min + i));
+        var values = new BitSet(max + 1);
+        try {
+            for (String part : expression.split(",")) {
+                var stepParts = part.split("/", -1);
+                if (stepParts.length > 2) return false;
+                int step = stepParts.length == 2 ? Integer.parseInt(stepParts[1]) : 1;
+                if (step <= 0) return false;
+                int from, to;
+                if (stepParts[0].equals("*")) { from = min; to = max; }
+                else if (stepParts[0].contains("-")) {
+                    var bounds = stepParts[0].split("-", -1);
+                    if (bounds.length != 2) return false;
+                    from = Integer.parseInt(bounds[0]); to = Integer.parseInt(bounds[1]);
+                } else { from = Integer.parseInt(stepParts[0]); to = stepParts.length == 2 ? max : from; }
+                if (from < min || to > max || from > to) return false;
+                for (long value = from; value <= to; value += step) values.set((int) value);
+            }
+            return values.nextClearBit(min) > max;
+        } catch (NumberFormatException ex) { return false; }
+    }
+
     public List<LocalDate> calendar(String month) {
         YearMonth value;
         try {
@@ -153,7 +186,7 @@ public class JobVisualPlanService {
         var zone = ZoneId.systemDefault(); var now = Instant.now(); var result = new TreeSet<LocalDate>();
         for (var job : jobs.selectList(null)) {
             if (!Boolean.TRUE.equals(job.getStatus())) continue;
-            if (job.getCron() == null || !CronExpression.isValidExpression(job.getCron())) continue;
+            if (!hasSpecialDates(job.getCron())) continue;
             try {
                 var cron = new CronExpression(job.getCron()); cron.setTimeZone(TimeZone.getTimeZone(zone));
                 for (int i = 1; i <= value.lengthOfMonth(); i++) {
