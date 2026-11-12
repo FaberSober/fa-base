@@ -27,6 +27,28 @@ class JobVisualPlanTest {
         var job = new Job(); job.setId(7); job.setJobName("计划任务"); job.setJobType(0); job.setCron(cron); job.setStatus(enabled); return job;
     }
 
+    @Test void monthlyCountsIncludeRemainingTodayAndFutureEnabledJobs() {
+        var now = Instant.parse("2026-02-26T12:00:00Z");
+        var counts = JobVisualPlanService.monthlyCounts(YearMonth.of(2026, 2), List.of(job("0 0 * * * ?", true), job("0 * * * * ?", false), job("invalid", true)), now, ZoneId.of("UTC"));
+        assertEquals(List.of(new JobVisualPlanService.DailyPlanCount(LocalDate.of(2026, 2, 26), 11), new JobVisualPlanService.DailyPlanCount(LocalDate.of(2026, 2, 27), 24), new JobVisualPlanService.DailyPlanCount(LocalDate.of(2026, 2, 28), 24)), counts);
+        assertTrue(JobVisualPlanService.monthlyCounts(YearMonth.of(2026, 1), List.of(), now, ZoneId.of("UTC")).isEmpty());
+    }
+
+    @Test void monthlyCountsMatchDailyPointsForHighFrequencyAndDst() {
+        var zone = ZoneId.of("America/New_York");
+        var now = Instant.parse("2026-03-30T12:00:00Z");
+        for (var expression : List.of("* * * * * ?", "0 0/10 * * * ?", "0 0 8 * * ?")) {
+            var task = job(expression, true);
+            var counts = JobVisualPlanService.monthlyCounts(YearMonth.of(2026, 3), List.of(task), now, zone);
+            assertEquals(JobVisualPlanService.points(task, LocalDate.of(2026, 3, 30), now, zone).size(), counts.get(0).total());
+            assertEquals(JobVisualPlanService.points(task, LocalDate.of(2026, 3, 31), now, zone).size(), counts.get(1).total());
+        }
+        var beforeDst = Instant.parse("2026-03-07T12:00:00Z");
+        var task = job("0 0 * * * ?", true);
+        var counts = JobVisualPlanService.monthlyCounts(YearMonth.of(2026, 3), List.of(task), beforeDst, zone);
+        assertEquals(JobVisualPlanService.points(task, LocalDate.of(2026, 3, 8), beforeDst, zone).size(), counts.get(1).total());
+    }
+
     @Test void estimatesDailyFrequencyAcrossThirtyDays() {
         var day = LocalDate.of(2026, 1, 1); var zone = ZoneId.of("UTC");
         assertEquals(1440.0, JobVisualPlanService.dailyFrequency("0 * * * * ?", day, zone));

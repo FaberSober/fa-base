@@ -44,6 +44,12 @@ public class JobController extends BaseController<JobBiz, Job, Integer> {
         return ok(visualPlanService.calendar(month));
     }
 
+    @GetMapping("/visual/plan/monthly-counts")
+    @ResponseBody
+    public Ret<List<com.faber.api.base.admin.biz.JobVisualPlanService.DailyPlanCount>> visualMonthlyPlanCounts(@RequestParam String month) {
+        return ok(visualPlanService.monthlyCounts(month));
+    }
+
     @GetMapping("/visual/groups")
     @ResponseBody
     public Ret<List<com.faber.api.base.admin.vo.ret.JobTimelineGroup>> visualGroups() {

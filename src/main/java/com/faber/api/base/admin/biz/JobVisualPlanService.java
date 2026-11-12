@@ -177,12 +177,57 @@ public class JobVisualPlanService {
         } catch (NumberFormatException ex) { return false; }
     }
 
-    public List<LocalDate> calendar(String month) {
+    private YearMonth parseMonth(String month) {
         YearMonth value;
         try {
             if (month == null || !month.matches("\\d{4}-\\d{2}")) throw new IllegalArgumentException();
             value = YearMonth.parse(month);
         } catch (DateTimeException | IllegalArgumentException e) { throw new BuzzException("月份格式应为 yyyy-MM"); }
+        return value;
+    }
+
+    public record DailyPlanCount(LocalDate date, long total) {}
+
+    public List<DailyPlanCount> monthlyCounts(String month) {
+        var value = parseMonth(month); var zone = ZoneId.systemDefault(); var now = Instant.now();
+        return monthlyCounts(value, jobs.selectList(null), now, zone);
+    }
+
+    static List<DailyPlanCount> monthlyCounts(YearMonth month, List<Job> jobs, Instant now, ZoneId zone) {
+        var result = new ArrayList<DailyPlanCount>();
+        var today = now.atZone(zone).toLocalDate();
+        for (int i = 1; i <= month.lengthOfMonth(); i++) {
+            var day = month.atDay(i);
+            if (day.isBefore(today)) continue;
+            long total = 0;
+            for (var job : jobs) if (Boolean.TRUE.equals(job.getStatus())) total += countPoints(job, day, now, zone);
+            result.add(new DailyPlanCount(day, total));
+        }
+        return result;
+    }
+
+    private static long countPoints(Job job, LocalDate day, Instant now, ZoneId zone) {
+        var expression = job.getCron();
+        if (expression == null || !CronExpression.isValidExpression(expression)) return 0;
+        var start = day.atStartOfDay(zone).toInstant(); var end = day.plusDays(1).atStartOfDay(zone).toInstant();
+        try {
+            var cron = new CronExpression(expression); cron.setTimeZone(TimeZone.getTimeZone(zone));
+            var seconds = cronSeconds(expression); long count = 0;
+            for (var next = cron.getTimeAfter(Date.from(start.isAfter(now) ? start.minusMillis(1) : now)); next != null && next.toInstant().isBefore(end); ) {
+                if (seconds == null) { count++; next = cron.getTimeAfter(next); continue; }
+                var minute = next.toInstant().atZone(zone).truncatedTo(ChronoUnit.MINUTES).toInstant();
+                for (int second : seconds) {
+                    var instant = minute.plusSeconds(second);
+                    if (!instant.isBefore(next.toInstant()) && instant.isBefore(end)) count++;
+                }
+                next = cron.getTimeAfter(Date.from(minute.plusSeconds(59)));
+            }
+            return count;
+        } catch (java.text.ParseException ignored) { return 0; }
+    }
+
+    public List<LocalDate> calendar(String month) {
+        YearMonth value = parseMonth(month);
         var zone = ZoneId.systemDefault(); var now = Instant.now(); var result = new TreeSet<LocalDate>();
         for (var job : jobs.selectList(null)) {
             if (!Boolean.TRUE.equals(job.getStatus())) continue;
