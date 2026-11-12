@@ -8,7 +8,8 @@
     <select id="calendar" resultType="com.faber.api.base.admin.vo.ret.JobCalendarDay">
         SELECT <include refid="calendarDate"/> AS <choose><when test="_databaseId == 'oracle'">"date"</when><otherwise>date</otherwise></choose>, COUNT(*) AS total,
                SUM(CASE WHEN status = 2 THEN 1 ELSE 0 END) AS success,
-               SUM(CASE WHEN status = 9 THEN 1 ELSE 0 END) AS failed
+               SUM(CASE WHEN status = 9 THEN 1 ELSE 0 END) AS failed,
+               SUM(CASE WHEN status NOT IN (1, 3) THEN 1 ELSE 0 END) AS finished
         FROM base_job_log
         WHERE begin_time &gt;= #{start} AND begin_time &lt; #{end}
           AND (trigger_source IS NULL OR trigger_source != 3)

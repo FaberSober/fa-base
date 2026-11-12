@@ -9,4 +9,5 @@ public class JobCalendarDay {
     private long total;
     private long success;
     private long failed;
+    private long finished;
 }

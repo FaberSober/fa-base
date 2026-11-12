@@ -103,6 +103,7 @@ class JobVisualCalendarTest {
             sql.execute("CREATE TABLE base_job_log (id INT, job_id INT, job_type INT, job_name VARCHAR(255), clazz_path VARCHAR(255), begin_time TIMESTAMP, end_time TIMESTAMP, duration_ms BIGINT, duration BIGINT, status INT, trigger_source INT)");
             sql.execute("INSERT INTO base_job VALUES (1, '任务', 1, '0 * * * * ?')");
             sql.execute("INSERT INTO base_job_log (id,job_id,begin_time,status,trigger_source) VALUES (1,1,'2024-02-01 01:00:00',2,1),(2,1,'2024-02-01 02:00:00',9,2),(3,1,'2024-02-01 03:00:00',9,3),(4,1,'2024-02-02 00:00:00',1,0),(5,1,'2024-03-01 00:00:00',9,1)");
+            sql.execute("INSERT INTO base_job_log (id,job_id,begin_time,status,trigger_source) VALUES (6,1,'2024-02-02 01:00:00',7,0),(7,1,'2024-02-02 02:00:00',8,0),(8,1,'2024-02-02 03:00:00',3,0)");
         }
         var config = new Configuration(new Environment("test", new JdbcTransactionFactory(), ds));
         try (var xml = getClass().getClassLoader().getResourceAsStream("mapper/base/admin/JobLogMapper.xml")) {
@@ -114,7 +115,8 @@ class JobVisualCalendarTest {
             assertEquals(2, days.size());
             assertEquals(LocalDate.of(2024, 2, 1), days.get(0).getDate());
             assertEquals(2, days.get(0).getTotal()); assertEquals(1, days.get(0).getSuccess()); assertEquals(1, days.get(0).getFailed());
-            assertEquals(1, days.get(1).getTotal()); assertEquals(0, days.get(1).getSuccess());
+            assertEquals(2, days.get(0).getFinished());
+            assertEquals(4, days.get(1).getTotal()); assertEquals(0, days.get(1).getSuccess()); assertEquals(2, days.get(1).getFinished());
             var timeline = session.getMapper(JobLogMapper.class).timeline(LocalDateTime.of(2024, 2, 1, 0, 0), LocalDateTime.of(2024, 2, 2, 0, 0), null, null, null, List.of(), LocalDateTime.of(2024, 2, 2, 12, 0));
             assertEquals(2, timeline.size());
             assertEquals("任务", timeline.get(0).getJobName());
