@@ -159,7 +159,7 @@ public class JobBiz extends BaseBiz<JobMapper, Job> {
             String cron = job.getCron() != null ? job.getCron() : old == null ? null : old.getCron();
             if (cron == null || !CronExpression.isValidExpression(cron)) throw new BuzzException("Cron表达式无效");
             job.setFlowDefinition(definition);
-            job.setClazzPath("");
+            job.setClazzPath(com.faber.config.quartz.JobFlowQuartzJob.class.getName());
             job.setStatus(enabled);
         } else {
             if (job.getFlowDefinition() != null && !job.getFlowDefinition().isBlank()) throw new BuzzException("普通任务不能保存流程定义");

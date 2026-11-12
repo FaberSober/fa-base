@@ -44,7 +44,7 @@ class JobFlowDefinitionTest {
         flow.setCron("0 * * * * ?");
         flow.setFlowDefinition(FLOW.replace("com.example.Job", "com.faber.config.quartz.customer.JobDemo1"));
         assertDoesNotThrow(() -> biz.saveBefore(flow));
-        assertEquals("", flow.getClazzPath());
+        assertEquals(com.faber.config.quartz.JobFlowQuartzJob.class.getName(), flow.getClazzPath());
         assertFalse(flow.getStatus());
         flow.setStatus(true);
         assertThrows(BuzzException.class, () -> biz.saveBefore(flow));
