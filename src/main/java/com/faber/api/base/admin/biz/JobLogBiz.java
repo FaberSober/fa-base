@@ -1,6 +1,7 @@
 package com.faber.api.base.admin.biz;
 
 import com.faber.api.base.admin.entity.JobLog;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.faber.api.base.admin.entity.Job;
 import com.faber.api.base.admin.enums.JobLogStatusEnum;
 import com.faber.api.base.admin.mapper.JobMapper;
@@ -75,6 +76,25 @@ public class JobLogBiz extends BaseBiz<JobLogMapper, JobLog> {
             jobMapper.publishFinish(record);
         }
         return true;
+    }
+
+    /** 单实例启动时仅标记启动前遗留的普通任务，不推断最终业务结果。 */
+    @Transactional(rollbackFor = Exception.class)
+    public int recoverInterruptedOrdinary(Date startedAt) {
+        if (startedAt == null) throw new IllegalArgumentException("缺少本次服务启动时间");
+        var records = baseMapper.selectList(new QueryWrapper<JobLog>().eq("status", JobLogStatusEnum.DOING.getValue())
+                .and(query -> query.eq("job_type", 0).or().isNull("job_type"))
+                .and(query -> query.ne("trigger_source", 3).or().isNull("trigger_source"))
+                .lt("begin_time", startedAt));
+        int recovered = 0;
+        for (var record : records) {
+            record.setStatus(JobLogStatusEnum.UNCONFIRMED);
+            record.setTrackingVersion(2);
+            record.setEndTime(null); record.setDurationMs(null); record.setDuration(0L);
+            if (record.getErrMsg() == null || record.getErrMsg().isBlank()) record.setErrMsg("服务重启，无法确认普通任务是否完成");
+            if (finishExecution(record)) recovered++;
+        }
+        return recovered;
     }
 
     /** 开关按每次执行快照；日志设施故障不影响任务本身。 */

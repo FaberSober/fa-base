@@ -349,6 +349,39 @@ class JobExecutionPersistenceTest {
     }
 
     @Test
+    void bootRecoveryMarksOnlyPreviouslyRunningOrdinaryTasksUnconfirmed() {
+        Job job = createJob("recovery");
+        JobLog old = start(job, START);
+        JobLog recent = start(job, START + 2000);
+        JobLog flow = new JobLog(); flow.setJobId(job.getId()); flow.setJobType(1); flow.setTriggerSource(2);
+        flow.setBeginTime(new Date(START)); flow.setStatus(JobLogStatusEnum.DOING); flow.setDuration(0L); flow.setTrackingVersion(1); biz.beginExecution(flow);
+        JobLog node = new JobLog(); node.setJobType(0); node.setTriggerSource(3);
+        node.setBeginTime(new Date(START)); node.setStatus(JobLogStatusEnum.DOING); node.setDuration(0L); node.setTrackingVersion(1); biz.beginExecution(node);
+        assertEquals(1, biz.recoverInterruptedOrdinary(new Date(START + 1000)));
+        JobLog recovered = logs.selectById(old.getId());
+        assertEquals(JobLogStatusEnum.UNCONFIRMED, recovered.getStatus());
+        assertEquals(2, recovered.getTrackingVersion()); assertNull(recovered.getEndTime()); assertNull(recovered.getDurationMs());
+        assertTrue(recovered.getErrMsg().contains("无法确认"));
+        assertEquals(JobLogStatusEnum.DOING, logs.selectById(recent.getId()).getStatus());
+        assertEquals(JobLogStatusEnum.DOING, logs.selectById(flow.getId()).getStatus());
+        assertEquals(JobLogStatusEnum.DOING, logs.selectById(node.getId()).getStatus());
+        assertEquals(0, biz.recoverInterruptedOrdinary(new Date(START + 1000)));
+        assertStats(jobs.selectById(job.getId()), 3, 0, 0, 0, 0);
+    }
+
+    @Test
+    void bootRecoveryUpdatesLatestStatusWithoutErasingExistingError() {
+        Job job = createJob("latest recovery"); JobLog old = start(job, START);
+        jdbc.update("UPDATE base_job_log SET err_msg = ? WHERE id = ?", "已有错误信息", old.getId());
+        assertEquals(1, biz.recoverInterruptedOrdinary(new Date(START + 1000)));
+        assertEquals("已有错误信息", logs.selectById(old.getId()).getErrMsg());
+        Job latest = jobs.selectById(job.getId());
+        assertEquals(JobLogStatusEnum.UNCONFIRMED, latest.getLastStatus());
+        assertNull(latest.getLastEndTime()); assertNull(latest.getLastDurationMs());
+        assertStats(latest, 1, 0, 0, 0, 0);
+    }
+
+    @Test
     void classOnlyNodePersistsWithoutCreatingOrUpdatingTaskConfiguration() {
         JobLog record = new JobLog(); record.setJobType(0); record.setTriggerSource(3);
         record.setClazzPath("com.example.Node"); record.setJobName("节点");

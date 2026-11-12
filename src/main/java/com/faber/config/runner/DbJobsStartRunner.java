@@ -29,6 +29,8 @@ public class DbJobsStartRunner implements CommandLineRunner {
     private JobTask jobTask;
 
     @Resource private com.faber.api.base.admin.flow.JobFlowRunner flowRunner;
+    @Resource private com.faber.api.base.admin.biz.JobLogBiz jobLogBiz;
+    private final java.util.Date processStartedAt = new java.util.Date(java.lang.management.ManagementFactory.getRuntimeMXBean().getStartTime());
 
     @Resource
     private FaSetting faSetting;
@@ -40,6 +42,8 @@ public class DbJobsStartRunner implements CommandLineRunner {
             return;
         }
 
+        int recovered = jobLogBiz.recoverInterruptedOrdinary(processStartedAt);
+        if (recovered > 0) log.warn("服务启动前遗留的 {} 条普通任务执行记录已标为未确认", recovered);
         flowRunner.recover();
         log.info("------------ 系统设置开机启动执行：扫描数据库中已经开启的定时任务 BEGIN ------------");
         List<Job> jobList = jobBiz.getStartUpJobs();

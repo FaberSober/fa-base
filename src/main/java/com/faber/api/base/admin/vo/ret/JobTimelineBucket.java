@@ -13,4 +13,5 @@ public class JobTimelineBucket {
     private Integer bucket;
     private Long total;
     private Long failed;
+    private long durationAnomalies;
 }

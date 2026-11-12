@@ -121,6 +121,7 @@ public class JobBiz extends BaseBiz<JobMapper, Job> {
         for (var task : tasks) if (task.cron() != null)
             frequencies.computeIfAbsent(task.cron(), cron -> JobVisualPlanService.dailyFrequency(cron, day, zone));
         var activityEntries = heavyJobs.isEmpty() ? entries : jobLogMapper.timeline(winStart, winEnd, type, status, like, java.util.List.of(), now);
+        JobDurationAnomaly.apply(jobLogMapper, activityEntries, entries, buckets, start);
         var activity = new JobActivityCollector();
         for (var entry : activityEntries) {
             var effectiveEnd = java.util.Objects.equals(entry.getStatus(), 1) || java.util.Objects.equals(entry.getStatus(), 3) ? now : entry.getEndTime();

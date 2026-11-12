@@ -88,10 +88,30 @@ class JobFlowCronTest {
     }
     @Test void bootRecoveryFinishesBeforeCronRegistration() throws Exception {
         var starter = new DbJobsStartRunner(); var biz = mock(JobBiz.class); var tasks = mock(JobTask.class); var runner = mock(JobFlowRunner.class);
+        var logs = mock(com.faber.api.base.admin.biz.JobLogBiz.class);
         var setting = new FaSetting(); setting.setConfig(new FaSetting.Config()); setting.getConfig().setStartJobsOnBoot(true);
+        ReflectionTestUtils.setField(starter, "jobLogBiz", logs);
         ReflectionTestUtils.setField(starter, "jobBiz", biz); ReflectionTestUtils.setField(starter, "jobTask", tasks);
         ReflectionTestUtils.setField(starter, "flowRunner", runner); ReflectionTestUtils.setField(starter, "faSetting", setting);
         Job flow = new Job(); when(biz.getStartUpJobs()).thenReturn(java.util.List.of(flow));
-        starter.run(); var order = inOrder(runner, tasks); order.verify(runner).recover(); order.verify(tasks).startJob(flow);
+        starter.run(); var order = inOrder(logs, runner, tasks); order.verify(logs).recoverInterruptedOrdinary(any()); order.verify(runner).recover(); order.verify(tasks).startJob(flow);
     }
+    @Test void bootWithoutSchedulerDoesNotRecoverOtherInstancesTasks() throws Exception {
+        var starter = new DbJobsStartRunner(); var logs = mock(com.faber.api.base.admin.biz.JobLogBiz.class);
+        var setting = new FaSetting(); setting.setConfig(new FaSetting.Config()); setting.getConfig().setStartJobsOnBoot(false);
+        ReflectionTestUtils.setField(starter, "jobLogBiz", logs); ReflectionTestUtils.setField(starter, "faSetting", setting);
+        starter.run(); verifyNoInteractions(logs);
+    }
+
+    @Test void failedOrdinaryRecoveryStopsCronRegistration() {
+        var starter = new DbJobsStartRunner(); var logs = mock(com.faber.api.base.admin.biz.JobLogBiz.class);
+        var tasks = mock(JobTask.class); var runner = mock(JobFlowRunner.class);
+        var setting = new FaSetting(); setting.setConfig(new FaSetting.Config()); setting.getConfig().setStartJobsOnBoot(true);
+        ReflectionTestUtils.setField(starter, "jobLogBiz", logs); ReflectionTestUtils.setField(starter, "jobTask", tasks);
+        ReflectionTestUtils.setField(starter, "flowRunner", runner); ReflectionTestUtils.setField(starter, "faSetting", setting);
+        when(logs.recoverInterruptedOrdinary(any())).thenThrow(new IllegalStateException("database unavailable"));
+        assertThrows(IllegalStateException.class, starter::run);
+        verifyNoInteractions(tasks, runner);
+    }
+
 }
