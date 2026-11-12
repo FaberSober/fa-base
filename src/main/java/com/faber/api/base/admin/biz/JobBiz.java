@@ -92,7 +92,8 @@ public class JobBiz extends BaseBiz<JobMapper, Job> {
         java.time.LocalDateTime start = day.atStartOfDay(), end = day.plusDays(1).atStartOfDay();
         java.time.LocalDateTime winStart = start.plusSeconds(from), winEnd = start.plusSeconds(to);
         java.time.LocalDateTime now = java.time.LocalDateTime.now();
-        var heavyJobs = jobLogMapper.timelineHeavyJobs(winStart, winEnd, type, status, like, TIMELINE_AGGREGATE_THRESHOLD);
+        var heavyJobs = to - from < 3600 ? java.util.List.<Integer>of()
+                : jobLogMapper.timelineHeavyJobs(winStart, winEnd, type, status, like, TIMELINE_AGGREGATE_THRESHOLD);
         var buckets = heavyJobs.isEmpty() ? java.util.List.<com.faber.api.base.admin.vo.ret.JobTimelineBucket>of()
                 : jobLogMapper.timelineBuckets(winStart, winEnd, type, status, like, heavyJobs);
         var entries = jobLogMapper.timeline(winStart, winEnd, type, status, like, heavyJobs, now);

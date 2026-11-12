@@ -125,6 +125,9 @@ class JobVisualCalendarTest {
         var day = LocalDateTime.of(2024, 2, 29, 0, 0);
         verify(mapper).timelineHeavyJobs(day.plusHours(1), day.plusHours(2), null, null, null, 40);
         verify(mapper).timelineStats(day, day.plusDays(1), null, null, null);
+        biz.visualTimeline("2024-02-29", null, null, null, 0, 3599);
+        verify(mapper, never()).timelineHeavyJobs(day, day.plusSeconds(3599), null, null, null, 40);
+        verify(mapper).timeline(eq(day), eq(day.plusSeconds(3599)), isNull(), isNull(), isNull(), eq(List.of()), any());
         assertThrows(BuzzException.class, () -> biz.visualTimeline("2024-02-29", null, null, null, 7200, 3600));
         assertThrows(BuzzException.class, () -> biz.visualTimeline("2024-02-29", null, null, null, -1, 3600));
         assertThrows(BuzzException.class, () -> biz.visualTimeline("2024-02-29", null, null, null, 0, 86401));
