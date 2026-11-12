@@ -32,6 +32,11 @@ public class JobVisualPlanService {
         var result = new ArrayList<JobVisualPlan.Item>();
         var frequencies = new HashMap<String, Double>();
         var activity = new JobActivityCollector();
+        long total = 0, knownCount = 0;
+        double weightedDuration = 0;
+        int taskCount = 0;
+        Integer first = null, last = null;
+        Long maxDuration = null;
         for (var job : jobs.selectList(null)) {
             if (!Boolean.TRUE.equals(job.getStatus())) continue;
             if (type != null && !Objects.equals(type, job.getJobType() == null ? 0 : job.getJobType())) continue;
@@ -40,6 +45,15 @@ public class JobVisualPlanService {
             if (points.isEmpty()) continue;
             frequencies.computeIfAbsent(job.getCron(), cron -> dailyFrequency(cron, day, zone));
             Long duration = logs.recentSuccessAverage(job.getId());
+            taskCount++; total += points.size();
+            for (int second : points) {
+                first = first == null ? second : Math.min(first, second);
+                last = last == null ? second : Math.max(last, second);
+            }
+            if (duration != null && duration >= 0) {
+                knownCount += points.size(); weightedDuration += (double) duration * points.size();
+                maxDuration = maxDuration == null ? duration : Math.max(maxDuration, duration);
+            }
             long durationSeconds = duration == null ? 0 : Math.min(86400, Math.max(0, (long) Math.ceil(duration / 1000.0)));
             for (int second : points) activity.add("job:" + job.getId(), job.getJobName(), second, second + durationSeconds);
             int[] counts = new int[96];
@@ -49,7 +63,8 @@ public class JobVisualPlanService {
                     result.add(item(job, i * 900, (i + 1) * 900, duration, counts[i]));
             } else for (int second : points) result.add(item(job, second, second, duration, 1));
         }
-        return new JobVisualPlan(result, frequencies, activity.result());
+        return new JobVisualPlan(result, frequencies, activity.result(),
+                new JobVisualPlan.Stats(total, taskCount, first, last, knownCount == 0 ? null : Math.round(weightedDuration / knownCount), maxDuration));
     }
 
     private static JobVisualPlan.Item item(Job job, int start, int end, Long duration, int count) {

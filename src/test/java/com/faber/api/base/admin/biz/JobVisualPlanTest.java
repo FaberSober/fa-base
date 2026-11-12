@@ -72,6 +72,12 @@ class JobVisualPlanTest {
         var result = response.items();
         assertEquals(86400.0, response.frequencies().get("* * * * * ?"));
         assertEquals(96, result.size());
+        assertEquals(86400, response.stats().total());
+        assertEquals(1, response.stats().tasks());
+        assertEquals(0, response.stats().first());
+        assertEquals(86399, response.stats().last());
+        assertEquals(1234L, response.stats().avgDurationMs());
+        assertEquals(1234L, response.stats().maxDurationMs());
         assertEquals(1440, response.activity().get(0).minutes().size());
         assertEquals(86400, result.stream().mapToInt(item -> item.count()).sum());
         assertFalse(result.get(0).paused()); assertEquals(1234L, result.get(0).durationMs());
@@ -82,6 +88,27 @@ class JobVisualPlanTest {
         assertTrue(service.plan(day.toString(), null, null).items().isEmpty());
         assertTrue(service.calendar(day.toString().substring(0, 7)).isEmpty());
         assertThrows(BuzzException.class, () -> service.plan("2026-02-30", null, null));
+    }
+
+    @Test void planStatsUseExactPointsAndWeightKnownDurations() {
+        var mapper = mock(JobMapper.class); var logs = mock(JobLogMapper.class);
+        var hourly = job("0 0 * * * ?", true);
+        var halfHourly = job("0 0/30 * * * ?", true); halfHourly.setId(8);
+        var unknown = job("0 0 12 * * ?", true); unknown.setId(9);
+        when(mapper.selectList(isNull())).thenReturn(List.of(hourly, halfHourly, unknown));
+        when(logs.recentSuccessAverage(7)).thenReturn(1000L);
+        when(logs.recentSuccessAverage(8)).thenReturn(3000L);
+        when(logs.recentSuccessAverage(9)).thenReturn(null);
+        var day = LocalDate.now().plusDays(2);
+        while (Duration.between(day.atStartOfDay(ZoneId.systemDefault()), day.plusDays(1).atStartOfDay(ZoneId.systemDefault())).toHours() != 24) day = day.plusDays(1);
+        var stats = new JobVisualPlanService(mapper, logs).plan(day.toString(), null, null).stats();
+        assertEquals(73, stats.total()); assertEquals(3, stats.tasks());
+        assertEquals(0, stats.first()); assertEquals(84600, stats.last());
+        assertEquals(2333L, stats.avgDurationMs()); assertEquals(3000L, stats.maxDurationMs());
+        when(mapper.selectList(isNull())).thenReturn(List.of());
+        var empty = new JobVisualPlanService(mapper, logs).plan(day.toString(), null, null).stats();
+        assertEquals(0, empty.total()); assertEquals(0, empty.tasks());
+        assertNull(empty.first()); assertNull(empty.avgDurationMs());
     }
 
     @Test void durationUsesOnlyTheLatestTwentySuccessfulExecutions() throws Exception {
