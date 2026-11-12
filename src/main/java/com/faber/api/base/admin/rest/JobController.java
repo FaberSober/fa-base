@@ -44,6 +44,18 @@ public class JobController extends BaseController<JobBiz, Job, Integer> {
         return ok(visualPlanService.calendar(month));
     }
 
+    @GetMapping("/visual/plan/monthly-counts")
+    @ResponseBody
+    public Ret<List<com.faber.api.base.admin.biz.JobVisualPlanService.DailyPlanCount>> visualMonthlyPlanCounts(@RequestParam String month) {
+        return ok(visualPlanService.monthlyCounts(month));
+    }
+
+    @GetMapping("/visual/groups")
+    @ResponseBody
+    public Ret<List<com.faber.api.base.admin.vo.ret.JobTimelineGroup>> visualGroups() {
+        return ok(baseBiz.visualGroups());
+    }
+
     @GetMapping("/visual/calendar")
     @ResponseBody
     public Ret<List<com.faber.api.base.admin.vo.ret.JobCalendarDay>> visualCalendar(@RequestParam String month) {
@@ -54,8 +66,9 @@ public class JobController extends BaseController<JobBiz, Job, Integer> {
     @ResponseBody
     public Ret<com.faber.api.base.admin.vo.ret.JobTimeline> visualTimeline(@RequestParam String date, @RequestParam(required = false) Integer type,
             @RequestParam(required = false) Integer status, @RequestParam(required = false) String keyword,
-            @RequestParam(required = false) Integer windowStart, @RequestParam(required = false) Integer windowEnd) {
-        return ok(baseBiz.visualTimeline(date, type, status, keyword, windowStart, windowEnd));
+            @RequestParam(required = false) Integer windowStart, @RequestParam(required = false) Integer windowEnd,
+            @RequestParam(defaultValue = "false") boolean showAll) {
+        return ok(baseBiz.visualTimeline(date, type, status, keyword, windowStart, windowEnd, showAll));
     }
 
     @GetMapping("/getRegisteredJobs")

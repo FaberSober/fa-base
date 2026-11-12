@@ -16,4 +16,7 @@ public class JobTimelineEntry {
     private Long duration;
     private Integer status;
     private boolean crossDay;
+    private boolean durationAnomaly;
+    private Long baselineDurationMs;
+    private Integer baselineSamples;
 }

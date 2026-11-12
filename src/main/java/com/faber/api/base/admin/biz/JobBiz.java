@@ -75,6 +75,11 @@ public class JobBiz extends BaseBiz<JobMapper, Job> {
      */
     public com.faber.api.base.admin.vo.ret.JobTimeline visualTimeline(String date, Integer type, Integer status, String keyword,
             Integer windowStart, Integer windowEnd) {
+        return visualTimeline(date, type, status, keyword, windowStart, windowEnd, false);
+    }
+
+    public com.faber.api.base.admin.vo.ret.JobTimeline visualTimeline(String date, Integer type, Integer status, String keyword,
+            Integer windowStart, Integer windowEnd, boolean showAll) {
         java.time.LocalDate day;
         try {
             if (date == null || !date.matches("\\d{4}-\\d{2}-\\d{2}")) throw new IllegalArgumentException();
@@ -92,7 +97,8 @@ public class JobBiz extends BaseBiz<JobMapper, Job> {
         java.time.LocalDateTime start = day.atStartOfDay(), end = day.plusDays(1).atStartOfDay();
         java.time.LocalDateTime winStart = start.plusSeconds(from), winEnd = start.plusSeconds(to);
         java.time.LocalDateTime now = java.time.LocalDateTime.now();
-        var heavyJobs = jobLogMapper.timelineHeavyJobs(winStart, winEnd, type, status, like, TIMELINE_AGGREGATE_THRESHOLD);
+        var heavyJobs = to - from < 3600 ? java.util.List.<Integer>of()
+                : jobLogMapper.timelineHeavyJobs(winStart, winEnd, type, status, like, TIMELINE_AGGREGATE_THRESHOLD);
         var buckets = heavyJobs.isEmpty() ? java.util.List.<com.faber.api.base.admin.vo.ret.JobTimelineBucket>of()
                 : jobLogMapper.timelineBuckets(winStart, winEnd, type, status, like, heavyJobs);
         var entries = jobLogMapper.timeline(winStart, winEnd, type, status, like, heavyJobs, now);
@@ -101,8 +107,55 @@ public class JobBiz extends BaseBiz<JobMapper, Job> {
                     ? now : entry.getEndTime();
             entry.setCrossDay(entry.getBeginTime().isBefore(start) || (effectiveEnd != null && effectiveEnd.isAfter(end)));
         }
+        var frequencies = new java.util.HashMap<String, Double>();
+        var zone = java.time.ZoneId.systemDefault();
+        for (var entry : entries) if (entry.getCron() != null)
+            frequencies.computeIfAbsent(entry.getCron(), cron -> JobVisualPlanService.dailyFrequency(cron, day, zone));
+        for (var bucket : buckets) if (bucket.getCron() != null)
+            frequencies.computeIfAbsent(bucket.getCron(), cron -> JobVisualPlanService.dailyFrequency(cron, day, zone));
+        var tasks = showAll ? baseMapper.selectList(new QueryWrapper<Job>().select("id", "job_name", "job_type", "cron", "status"))
+                .stream().filter(job -> type == null || java.util.Objects.equals(type, job.getJobType() == null ? 0 : job.getJobType()))
+                .filter(job -> keyword == null || keyword.isBlank() || java.util.Objects.toString(job.getJobName(), "").contains(keyword.trim()))
+                .map(job -> new com.faber.api.base.admin.vo.ret.JobTimeline.Task(job.getId(), job.getJobName(), job.getJobType(), job.getCron(), !Boolean.TRUE.equals(job.getStatus())))
+                .toList() : java.util.List.<com.faber.api.base.admin.vo.ret.JobTimeline.Task>of();
+        for (var task : tasks) if (task.cron() != null)
+            frequencies.computeIfAbsent(task.cron(), cron -> JobVisualPlanService.dailyFrequency(cron, day, zone));
+        var activityEntries = heavyJobs.isEmpty() ? entries : jobLogMapper.timeline(winStart, winEnd, type, status, like, java.util.List.of(), now);
+        JobDurationAnomaly.apply(jobLogMapper, activityEntries, entries, buckets, start);
+        var activity = new JobActivityCollector();
+        for (var entry : activityEntries) {
+            var effectiveEnd = java.util.Objects.equals(entry.getStatus(), 1) || java.util.Objects.equals(entry.getStatus(), 3) ? now : entry.getEndTime();
+            long begin = Math.floorDiv(java.time.Duration.between(start, entry.getBeginTime()).toMillis(), 1000);
+            long finish = effectiveEnd == null ? begin : Math.floorDiv(java.time.Duration.between(start, effectiveEnd).toMillis() + 999, 1000);
+            activity.add(entry.getJobId() == null ? "log:" + entry.getId() : "job:" + entry.getJobId(), entry.getJobName(), begin, finish);
+        }
         return new com.faber.api.base.admin.vo.ret.JobTimeline(now, entries, buckets,
-                jobLogMapper.timelineStats(start, end, type, status, like));
+                jobLogMapper.timelineStats(start, end, type, status, like), frequencies, tasks, activity.result());
+    }
+
+    /** 按已注册任务类的注解分组；下次时间按任务 Cron 和注解时区估算。 */
+    public List<com.faber.api.base.admin.vo.ret.JobTimelineGroup> visualGroups() {
+        var annotations = new java.util.HashMap<String, FaJob>();
+        for (var type : RegisteredJobService.registeredTypes()) annotations.put(type.getName(), type.getAnnotation(FaJob.class));
+        var now = new Date();
+        return baseMapper.selectList(new QueryWrapper<Job>().select("id", "job_type", "clazz_path", "cron", "status"))
+                .stream().map(job -> timelineGroup(job, annotations, now)).toList();
+    }
+
+    static com.faber.api.base.admin.vo.ret.JobTimelineGroup timelineGroup(Job job, java.util.Map<String, FaJob> annotations, Date now) {
+        var annotation = Integer.valueOf(1).equals(job.getJobType()) ? null : annotations.get(job.getClazzPath());
+        String group = annotation == null ? "" : annotation.group().trim();
+        Date next = null;
+        if (Boolean.TRUE.equals(job.getStatus()) && (Integer.valueOf(1).equals(job.getJobType()) || annotation != null)
+                && job.getCron() != null && CronExpression.isValidExpression(job.getCron())) {
+            try {
+                var cron = new CronExpression(job.getCron());
+                if (annotation != null && !annotation.timeZone().isBlank())
+                    cron.setTimeZone(java.util.TimeZone.getTimeZone(java.time.ZoneId.of(annotation.timeZone())));
+                next = cron.getTimeAfter(now);
+            } catch (ParseException | java.time.DateTimeException ignored) { }
+        }
+        return new com.faber.api.base.admin.vo.ret.JobTimelineGroup(job.getId(), group, next == null ? null : next.toInstant().toString());
     }
 
     @Override
