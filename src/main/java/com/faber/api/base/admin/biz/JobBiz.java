@@ -190,6 +190,8 @@ public class JobBiz extends BaseBiz<JobMapper, Job> {
         return save(job);
     }
 
+    public void validateImportJob(Job job) { saveBefore(job); }
+
     @Override
     protected void saveBefore(Job job) {
         Job old = job.getId() == null ? null : getById(job.getId());

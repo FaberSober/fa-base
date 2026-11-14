@@ -29,6 +29,25 @@ import java.util.Map;
 @RequestMapping("/api/base/admin/job")
 public class JobController extends BaseController<JobBiz, Job, Integer> {
 
+    @Resource private com.faber.api.base.admin.biz.JobImportService jobImportService;
+
+    @Override @PostMapping("/exportExcel") @ResponseBody
+    public void exportExcel(@RequestBody com.faber.core.vo.query.QueryParams query) throws java.io.IOException { jobImportService.export(query); }
+    @Override @PostMapping("/exportTplExcel") @ResponseBody
+    public void exportTplExcel() throws java.io.IOException { jobImportService.template(); }
+    @Override @PostMapping("/importExcel") @ResponseBody
+    public Ret<Boolean> importExcel(@RequestBody Map<String, Object> params) {
+        jobImportService.commit(MapUtil.getStr(params, "fileId")); return ok();
+    }
+    @PostMapping("/import/preview") @ResponseBody
+    public Ret<com.faber.api.base.admin.biz.JobImportService.Preview> previewImport(@RequestBody Map<String, String> params) {
+        return ok(jobImportService.preview(params.get("fileId")));
+    }
+    @PostMapping("/import/commit") @ResponseBody
+    public Ret<Integer> commitImport(@RequestBody Map<String, String> params) {
+        return ok(jobImportService.commit(params.get("fileId")));
+    }
+
     @Resource private JobFlowRunner flowRunner;
     @Resource private com.faber.api.base.admin.biz.JobVisualPlanService visualPlanService;
 
