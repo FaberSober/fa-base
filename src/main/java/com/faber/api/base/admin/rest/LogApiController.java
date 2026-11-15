@@ -4,6 +4,7 @@ import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.*;
 
 import com.faber.api.base.admin.biz.LogApiBiz;
+import com.faber.api.base.admin.biz.LogZipService;
 import com.faber.api.base.admin.entity.LogApi;
 import com.faber.core.annotation.FaLogBiz;
 import com.faber.core.annotation.FaLogOpr;
@@ -15,6 +16,10 @@ import com.faber.core.web.rest.BaseController;
 
 import java.util.List;
 import java.util.Map;
+import java.nio.file.Path;
+import java.io.IOException;
+import jakarta.annotation.Resource;
+import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * URL请求日志
@@ -23,6 +28,8 @@ import java.util.Map;
 @Controller
 @RequestMapping("/api/base/admin/logApi")
 public class LogApiController extends BaseController<LogApiBiz, LogApi, Long> {
+
+    @Resource private LogZipService logZipService;
 
     @FaLogOpr(value = "清空日志", crud = LogCrudEnum.D)
     @LogNoRet
@@ -50,6 +57,20 @@ public class LogApiController extends BaseController<LogApiBiz, LogApi, Long> {
     public void downloadLogFile(@RequestBody Map<String, Object> params) {
         String filePath = (String) params.get("filePath");
         baseBiz.downloadLogFile(filePath);
+    }
+
+    @PostMapping("/downloadLogZip")
+    public void downloadLogZip(@RequestBody Map<String, String> params, HttpServletResponse response) throws IOException {
+        Path root = Path.of("./log");
+        String type = params.get("type");
+        String start = params.get("startDate");
+        String end = params.get("endDate");
+        var files = logZipService.findFiles(root, type, start, end);
+        String filename = "logs-" + type + "-" + start + "-" + end + ".zip";
+        response.setContentType("application/zip");
+        response.setHeader("Content-Disposition", "attachment; filename=" + filename);
+        response.setHeader("fa-filename", filename);
+        logZipService.writeZip(root, files, response.getOutputStream());
     }
 
 }
