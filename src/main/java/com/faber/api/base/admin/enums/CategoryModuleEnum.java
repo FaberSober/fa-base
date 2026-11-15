@@ -10,6 +10,7 @@ import lombok.Getter;
  */
 @Getter
 public enum CategoryModuleEnum implements IEnum<String> {
+    JOB("JOB", "定时任务"),
     AI_AGENT("AI_AGENT", "AI智能体"),
     AI_KB("AI_KB", "AI知识库"),
     AI_MCP("AI_MCP", "MCP服务"),

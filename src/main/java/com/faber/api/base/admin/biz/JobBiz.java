@@ -50,6 +50,35 @@ public class JobBiz extends BaseBiz<JobMapper, Job> {
     @Autowired private JobLogMapper jobLogMapper;
     @Autowired private JobDefinitionVersions definitionVersions;
     @Autowired private RegisteredJobService registeredJobs;
+    @Autowired private CategoryBiz categoryBiz;
+
+    @Override
+    public QueryWrapper<Job> parseQuery(QueryParams query) {
+        Object category = query.getQuery() == null ? null : query.getQuery().remove("jobCategory");
+        QueryWrapper<Job> wrapper;
+        try { wrapper = super.parseQuery(query); }
+        finally { if (category != null) query.getQuery().put("jobCategory", category); }
+        if (category != null && !category.toString().isBlank()) {
+            if ("unclassified".equals(category.toString())) wrapper.isNull("category_id");
+            else {
+                final int id;
+                try { id = Integer.parseInt(category.toString()); }
+                catch (NumberFormatException e) { throw new BuzzException("分类ID格式错误"); }
+                var ids = categoryBiz.findAllChildren(id, com.faber.api.base.admin.enums.CategoryModuleEnum.JOB)
+                    .stream().map(com.faber.api.base.admin.entity.Category::getId).toList();
+                wrapper.in("category_id", ids);
+            }
+        }
+        return wrapper;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void changeCategory(Integer jobId, Integer categoryId) {
+        categoryBiz.requireById(categoryId, com.faber.api.base.admin.enums.CategoryModuleEnum.JOB);
+        if (!lambdaUpdate().eq(Job::getId, jobId).set(Job::getCategoryId, categoryId).update())
+            throw new BuzzException("任务不存在");
+    }
+
 
     public java.util.List<com.faber.api.base.admin.vo.ret.JobCalendarDay> visualCalendar(String month) {
         java.time.YearMonth value;
@@ -173,6 +202,9 @@ public class JobBiz extends BaseBiz<JobMapper, Job> {
         if (job.getId() == null || baseMapper.selectOne(new QueryWrapper<Job>().eq("id", job.getId()).last("FOR UPDATE")) == null)
             return false;
         boolean saved = super.updateById(job);
+        if (saved && job.isCategoryIdProvided() && job.getCategoryId() == null) {
+            lambdaUpdate().eq(Job::getId, job.getId()).set(Job::getCategoryId, null).update();
+        }
         if (saved) recordDefinitionVersion(job);
         return saved;
     }
@@ -195,6 +227,7 @@ public class JobBiz extends BaseBiz<JobMapper, Job> {
 
     @Override
     protected void saveBefore(Job job) {
+        if (job.getCategoryId() != null) categoryBiz.requireById(job.getCategoryId(), com.faber.api.base.admin.enums.CategoryModuleEnum.JOB);
         Job old = job.getId() == null ? null : getById(job.getId());
         int oldType = old == null || old.getJobType() == null ? 0 : old.getJobType();
         int type = job.getJobType() == null ? oldType : job.getJobType();

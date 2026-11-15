@@ -31,6 +31,13 @@ public class JobController extends BaseController<JobBiz, Job, Integer> {
 
     @Resource private com.faber.api.base.admin.biz.JobImportService jobImportService;
 
+    @PostMapping("/category/{id}") @ResponseBody
+    public Ret<Boolean> changeCategory(@PathVariable Integer id, @RequestBody Map<String, Integer> body) {
+        baseBiz.changeCategory(id, body.get("categoryId"));
+        return ok();
+    }
+
+
     @Override @PostMapping("/exportExcel") @ResponseBody
     public void exportExcel(@RequestBody com.faber.core.vo.query.QueryParams query) throws java.io.IOException { jobImportService.export(query); }
     @Override @PostMapping("/exportTplExcel") @ResponseBody

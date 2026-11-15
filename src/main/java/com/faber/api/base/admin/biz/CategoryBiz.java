@@ -80,6 +80,33 @@ public class CategoryBiz extends BaseTreeBiz<CategoryMapper, Category> {
     }
 
     @Override
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public void moveUp(Serializable id) { moveWithinModule(id, -1); }
+
+    @Override
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public void moveDown(Serializable id) { moveWithinModule(id, 1); }
+
+    private void moveWithinModule(Serializable id, int direction) {
+        Category category = getById(id);
+        if (category == null) throw new BuzzException("分类不存在");
+        List<Category> siblings = lambdaQuery().eq(Category::getModule, category.getModule())
+                .eq(Category::getParentId, category.getParentId()).orderByAsc(Category::getSort).list();
+        int index = -1;
+        for (int i = 0; i < siblings.size(); i++) {
+            if (Objects.equals(siblings.get(i).getId(), category.getId())) { index = i; break; }
+        }
+        int target = index + direction;
+        if (index < 0 || target < 0 || target >= siblings.size()) return;
+        java.util.Collections.swap(siblings, index, target);
+        for (int i = 0; i < siblings.size(); i++) {
+            Category item = siblings.get(i);
+            if (!Objects.equals(item.getSort(), i)) { item.setSort(i); updateById(item); }
+        }
+    }
+
+    @Override
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public void changePos(List<TreePosChangeVo> list) {
         if (list == null || list.isEmpty()) return;
         for (TreePosChangeVo item : list) {
