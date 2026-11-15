@@ -38,6 +38,20 @@ public class Job extends BaseDelEntity implements JobInfo {
     @ExcelProperty("ID")
     private Integer id;
 
+    /** 所属分类，为空表示未分类。 */
+    private Integer categoryId;
+
+    @TableField(exist = false)
+    @com.alibaba.excel.annotation.ExcelIgnore
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private boolean categoryIdProvided;
+
+    @com.fasterxml.jackson.annotation.JsonSetter("categoryId")
+    public void setCategoryIdFromJson(Integer categoryId) {
+        this.categoryId = categoryId;
+        this.categoryIdProvided = true;
+    }
+
     @SqlSearch
     @ExcelProperty("任务名称")
     private String jobName;
