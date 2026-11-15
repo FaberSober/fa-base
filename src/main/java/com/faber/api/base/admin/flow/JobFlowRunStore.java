@@ -40,9 +40,9 @@ public class JobFlowRunStore {
         if (job == null) { if (scheduled) return null; throw new NoDataException(); }
         if (!Integer.valueOf(1).equals(job.getJobType())) throw new BuzzException("请选择流程任务");
         if (scheduled && !Boolean.TRUE.equals(job.getStatus())) return null;
-        if (logs.selectCount(new QueryWrapper<JobLog>().eq("job_id", jobId).eq("job_type", 1).in("status", 1, 3, 8)) > 0) {
+        if (logs.selectCount(new QueryWrapper<JobLog>().eq("job_id", jobId).eq("job_type", 1).in("status", 1, 3)) > 0) {
             if (scheduled) return null;
-            throw new BuzzException("该流程仍有执行中或未确认的运行，不能重复启动");
+            throw new BuzzException("该流程仍有执行中或停止中的运行，不能重复启动");
         }
         Set<String> registered = RegisteredJobService.registeredPaths();
         JobFlowDefinitionValidator.validate(job.getFlowDefinition(), registered);
@@ -304,7 +304,7 @@ public class JobFlowRunStore {
         return "节点结果：" + node.getNodeName() + " [" + node.getNodeId() + "]，" + state
                 + (node.getReason() == null ? "" : "，原因：" + node.getReason());
     }
-    /** 重启不重跑任何可能产生副作用的节点；未确认结果继续占用该流程运行互斥。 */
+    /** 重启不重跑任何可能产生副作用的节点；未确认结果保留在历史运行中。 */
     @Transactional(rollbackFor = Exception.class)
     public void recoverInterrupted() {
         for (JobLog candidate : logs.selectList(new QueryWrapper<JobLog>().eq("job_type", 1).in("status", 1, 3))) {

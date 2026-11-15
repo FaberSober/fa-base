@@ -57,6 +57,7 @@ class JobFlowRunPersistenceTest {
                 + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
         jdbc = new JdbcTemplate(dataSource);
         createSchema();
+        jdbc.execute("ALTER TABLE base_job ADD COLUMN IF NOT EXISTS category_id INTEGER");
         jdbc.execute("ALTER TABLE base_job ADD COLUMN IF NOT EXISTS job_type INTEGER DEFAULT 0");
         jdbc.execute("ALTER TABLE base_job ADD COLUMN IF NOT EXISTS flow_definition TEXT");
         jdbc.execute("ALTER TABLE base_job_log ALTER COLUMN job_id DROP NOT NULL");
@@ -236,7 +237,9 @@ class JobFlowRunPersistenceTest {
         assertEquals(JobLogStatusEnum.UNCONFIRMED, store.view(id).log().getStatus());
         assertNull(store.view(id).log().getEndTime());
         assertEquals(List.of(80,60,60,60), store.view(id).nodes().stream().map(node -> node.getStatus()).toList());
-        assertNull(store.claim(id)); assertThrows(BuzzException.class, () -> store.begin(job.getId()));
+        assertNull(store.claim(id));
+        var next = store.begin(job.getId()); assertNotEquals(id, next.log().getId());
+        assertEquals(JobLogStatusEnum.UNCONFIRMED, store.view(id).log().getStatus());
         assertFalse(store.markRunning(launch.node().getId()));
         assertThrows(BuzzException.class, () -> biz.removeById(launch.log().getId()));
         assertThrows(BuzzException.class, () -> biz.removeById(id));
@@ -603,8 +606,11 @@ class JobFlowRunPersistenceTest {
         assertNull(store.beginScheduled(job.getId()));
         assertThrows(BuzzException.class, () -> store.begin(job.getId()));
         jdbc.update("UPDATE base_job_log SET status=8 WHERE id=?", scheduled.log().getId());
-        assertNull(store.beginScheduled(job.getId()));
-        assertEquals(1L, logs.selectCount(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<JobLog>().eq("job_id", job.getId())));
+        var next = store.beginScheduled(job.getId());
+        assertNotNull(next); assertNotEquals(scheduled.log().getId(), next.log().getId());
+        assertEquals(JobLogStatusEnum.UNCONFIRMED, store.view(scheduled.log().getId()).log().getStatus());
+        assertThrows(BuzzException.class, () -> store.begin(job.getId()));
+        assertEquals(2L, logs.selectCount(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<JobLog>().eq("job_id", job.getId())));
         assertNull(store.beginScheduled(Integer.MAX_VALUE));
     }
 
@@ -678,7 +684,8 @@ class JobFlowRunPersistenceTest {
         assertTrue(biz.finishExecution(business)); store.reconcile(id, job.getId()); store.claim(id);
         assertEquals(JobLogStatusEnum.UNCONFIRMED, store.view(id).log().getStatus());
         assertEquals(80, nodes.selectById(launch.node().getId()).getStatus());
-        store.reconcile(id, job.getId()); assertThrows(BuzzException.class, () -> store.begin(job.getId()));
+        store.reconcile(id, job.getId()); assertNotNull(store.begin(job.getId()));
+        assertEquals(JobLogStatusEnum.UNCONFIRMED, store.view(id).log().getStatus());
     }
 
     @Test void reconcileStoppingRunFinishesFromCommittedFailureWithoutLaunchingPendingWork() {
@@ -738,7 +745,8 @@ class JobFlowRunPersistenceTest {
         assertEquals(JobLogStatusEnum.UNCONFIRMED, result.log().getStatus()); assertNull(result.log().getEndTime());
         assertNull(logs.selectById(unknown.log().getId()).getEndTime()); assertNull(logs.selectById(unknown.log().getId()).getDurationMs());
         assertNull(result.nodes().get(1).getEndTime()); assertNull(store.claim(id));
-        store.recoverInterrupted(); assertThrows(BuzzException.class, () -> store.begin(job.getId()));
+        store.recoverInterrupted(); assertNotNull(store.begin(job.getId()));
+        assertEquals(JobLogStatusEnum.UNCONFIRMED, store.view(id).log().getStatus());
     }
 
     @Test void restartFinishesKnownStoppedAndSuccessfulRunsExactlyOnce() {
@@ -769,7 +777,7 @@ class JobFlowRunPersistenceTest {
         store.recoverInterrupted();
         assertEquals(JobLogStatusEnum.UNCONFIRMED, store.view(id).log().getStatus());
         assertEquals(80, nodes.selectById(launch.node().getId()).getStatus());
-        assertThrows(BuzzException.class, () -> store.begin(job.getId()));
+        assertNotNull(store.begin(job.getId()));
     }
 
     private void persistWithoutCallback(JobFlowRunStore.Launch launch, JobLogStatusEnum state) {
