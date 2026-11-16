@@ -42,7 +42,7 @@ public class JobFlowRunner {
     public void startScheduled(Integer jobId) {
         if (!ready) { log.info("跳过流程定时触发，恢复检查尚未完成：{}", jobId); return; }
         JobFlowRunView view = store.beginScheduled(jobId);
-        if (view == null) { log.info("跳过流程定时触发，调度已暂停、配置不存在或仍有执行中/未确认运行：{}", jobId); return; }
+        if (view == null) { log.info("跳过流程定时触发，调度已暂停、配置不存在或仍有执行中/停止中运行：{}", jobId); return; }
         enqueue(view.log().getId());
     }
     public JobFlowRunView reconcile(Integer logId, Integer jobId) {

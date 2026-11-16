@@ -61,11 +61,16 @@ class JobVisualCalendarTest {
         var job = new Job(); job.setId(1); job.setClazzPath("known"); job.setCron("0 0 8 * * ?"); job.setStatus(true);
         var annotations = java.util.Map.of("known", AnnotatedTask.class.getAnnotation(com.faber.core.annotation.FaJob.class));
         var now = java.util.Date.from(java.time.Instant.parse("2026-11-11T00:00:00Z"));
+        job.setJobDesc("测试备注");
         var info = JobBiz.timelineGroup(job, annotations, now);
+        assertEquals("known", info.clazzPath());
+        assertEquals("测试备注", info.jobDesc());
+        assertTrue(info.status());
         assertEquals("同步", info.group());
         assertEquals("2026-11-12T00:00:00Z", info.nextFireTime());
         job.setStatus(false); assertNull(JobBiz.timelineGroup(job, annotations, now).nextFireTime());
         job.setJobType(1); assertEquals("", JobBiz.timelineGroup(job, annotations, now).group());
+        assertNull(JobBiz.timelineGroup(job, annotations, now).clazzPath());
         job.setJobType(0); job.setStatus(true); job.setClazzPath("missing");
         assertEquals("", JobBiz.timelineGroup(job, annotations, now).group());
         assertNull(JobBiz.timelineGroup(job, annotations, now).nextFireTime());
