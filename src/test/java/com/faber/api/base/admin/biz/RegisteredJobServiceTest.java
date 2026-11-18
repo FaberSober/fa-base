@@ -5,6 +5,7 @@ import com.faber.config.quartz.BaseJob;
 import com.faber.core.annotation.FaJob;
 import org.junit.jupiter.api.Test;
 import java.util.List;
+import java.util.stream.IntStream;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RegisteredJobServiceTest {
@@ -29,5 +30,13 @@ class RegisteredJobServiceTest {
     @Test void sortingIsStableWithinGroup() {
         var first = RegisteredJobService.describe(List.of(Rich.class, Legacy.class));
         assertEquals(first, RegisteredJobService.describe(List.of(Legacy.class, Rich.class)));
+    }
+    @Test void concurrentScansKeepRegisteredJobsAndExcludeOtherClasses() {
+        IntStream.range(0, 8).parallel().forEach(i -> {
+            var types = RegisteredJobService.registeredTypes();
+            assertTrue(types.contains(Legacy.class));
+            assertTrue(types.contains(Rich.class));
+            assertFalse(types.contains(Wrong.class));
+        });
     }
 }

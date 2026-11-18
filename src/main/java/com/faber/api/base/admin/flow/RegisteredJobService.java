@@ -1,10 +1,12 @@
 package com.faber.api.base.admin.flow;
 
-import cn.hutool.core.util.ClassUtil;
 import com.faber.api.base.admin.vo.ret.RegisteredJobVo;
 import com.faber.config.quartz.BaseJob;
 import com.faber.core.annotation.FaJob;
 import org.springframework.stereotype.Service;
+import org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider;
+import org.springframework.core.type.filter.AnnotationTypeFilter;
+import org.springframework.util.ClassUtils;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -13,8 +15,11 @@ import java.util.stream.Collectors;
 public class RegisteredJobService {
     public static Set<Class<? extends BaseJob>> registeredTypes() {
         Set<Class<? extends BaseJob>> types = new HashSet<>();
-        for (Class<?> type : ClassUtil.scanPackageByAnnotation("com.faber", FaJob.class)) {
-            if (BaseJob.class.isAssignableFrom(type)) types.add(type.asSubclass(BaseJob.class));
+        var scanner = new ClassPathScanningCandidateComponentProvider(false);
+        scanner.addIncludeFilter(new AnnotationTypeFilter(FaJob.class, false));
+        for (var candidate : scanner.findCandidateComponents("com.faber")) {
+            Class<?> type = ClassUtils.resolveClassName(candidate.getBeanClassName(), ClassUtils.getDefaultClassLoader());
+            if (type.isAnnotationPresent(FaJob.class) && BaseJob.class.isAssignableFrom(type)) types.add(type.asSubclass(BaseJob.class));
         }
         return types;
     }
