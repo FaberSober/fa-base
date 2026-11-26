@@ -8,7 +8,7 @@ INSERT INTO base_rbac_menu (
   id, parent_id, scope, name, sort, level, icon, status, link_type, link_url,
   crt_time, crt_user, crt_name, crt_host, deleted
 )
-SELECT 12021500, 12020000, 1, '统一日历', 12, 1, 'mdi:calendar-clock-outline', 1, 1,
+SELECT 12021500, 12020000, 1, '统一日历', 14, 1, 'mdi:calendar-clock-outline', 1, 1,
        '/admin/system/base/calendar', CURRENT_TIMESTAMP, '1', '超级管理员', '127.0.0.1', 0
 FROM DUAL
 WHERE NOT EXISTS (

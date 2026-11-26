@@ -7,7 +7,7 @@ INSERT INTO `base_rbac_menu` (
   `id`, `parent_id`, `scope`, `name`, `sort`, `level`, `icon`, `status`, `link_type`, `link_url`,
   `crt_time`, `crt_user`, `crt_name`, `crt_host`, `deleted`
 )
-SELECT 12021600, 12020000, 1, '定时任务可视化', 13, 1, 'mdi:chart-timeline-variant', 1, 1,
+SELECT 12021600, 12020000, 1, '定时任务可视化', 6, 1, 'mdi:chart-timeline-variant', 1, 1,
        '/admin/system/base/job/visual', CURRENT_TIMESTAMP, '1', '超级管理员', '127.0.0.1', 0
 WHERE NOT EXISTS (
   SELECT 1 FROM `base_rbac_menu`
