@@ -3,8 +3,7 @@
 -- @@info: 通用异步任务表
 -- ------------------------- info -------------------------
 
-BEGIN
-    EXECUTE IMMEDIATE 'CREATE TABLE base_async_task (
+BEGIN EXECUTE IMMEDIATE 'CREATE TABLE base_async_task (
   id VARCHAR2(32) NOT NULL,
   biz_type VARCHAR2(64) NOT NULL,
   biz_id VARCHAR2(64),
@@ -33,18 +32,15 @@ BEGIN
 EXCEPTION WHEN OTHERS THEN
     IF SQLCODE != -955 THEN RAISE; END IF;
 END;
-BEGIN
-    EXECUTE IMMEDIATE 'CREATE INDEX idx_base_async_task_biz ON base_async_task (biz_type, crt_time)';
+BEGIN EXECUTE IMMEDIATE 'CREATE INDEX idx_base_async_task_biz ON base_async_task (biz_type, crt_time)';
 EXCEPTION WHEN OTHERS THEN
     IF SQLCODE != -955 THEN RAISE; END IF;
 END;
-BEGIN
-    EXECUTE IMMEDIATE 'CREATE INDEX idx_base_async_task_biz_id ON base_async_task (biz_type, biz_id)';
+BEGIN EXECUTE IMMEDIATE 'CREATE INDEX idx_base_async_task_biz_id ON base_async_task (biz_type, biz_id)';
 EXCEPTION WHEN OTHERS THEN
     IF SQLCODE != -955 THEN RAISE; END IF;
 END;
-BEGIN
-    EXECUTE IMMEDIATE 'CREATE INDEX idx_base_async_task_user ON base_async_task (crt_user, crt_time)';
+BEGIN EXECUTE IMMEDIATE 'CREATE INDEX idx_base_async_task_user ON base_async_task (crt_user, crt_time)';
 EXCEPTION WHEN OTHERS THEN
     IF SQLCODE != -955 THEN RAISE; END IF;
 END;
