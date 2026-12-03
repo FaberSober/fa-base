@@ -8,7 +8,7 @@ INSERT INTO base_rbac_menu (
   id, parent_id, scope, name, sort, level, icon, status, link_type, link_url,
   crt_time, crt_user, crt_name, crt_host, deleted
 )
-SELECT 12021400, 12020000, 1, '授权管理', 11, 1, 'mdi:certificate-outline', 1, 1,
+SELECT 12021400, 12020000, 1, '授权管理', 13, 1, 'mdi:certificate-outline', 1, 1,
        '/admin/system/base/license', CURRENT_TIMESTAMP, '1', '超级管理员', '127.0.0.1', 0
 FROM DUAL
 WHERE NOT EXISTS (
