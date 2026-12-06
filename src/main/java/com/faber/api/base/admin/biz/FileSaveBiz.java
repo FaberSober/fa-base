@@ -17,6 +17,7 @@ import com.faber.core.constant.FaSetting;
 import com.faber.core.enums.ConfigSysStorageActiveEnum;
 import com.faber.core.enums.ConfigSysQiniuAccessTypeEnum;
 import com.faber.core.exception.BuzzException;
+import com.faber.core.exception.BuzzWarnException;
 import com.faber.core.service.ConfigSysService;
 import com.faber.core.service.StorageService;
 import com.faber.core.utils.FaDateUtils;
@@ -359,7 +360,7 @@ public class FileSaveBiz extends BaseBiz<FileSaveMapper, FileSave> implements St
 
     public File getFileObj(FileSave fileSave) {
         if (fileSave == null) {
-            throw new BuzzException("File Not Found");
+            throw new BuzzWarnException("File Not Found");
         }
         // 本地存储
         if (fileSave.getPlatform().startsWith("local-")) {
@@ -589,7 +590,7 @@ public class FileSaveBiz extends BaseBiz<FileSaveMapper, FileSave> implements St
 
     public String getFileFullPath(String fileId) {
         FileSave fileSave = getById(fileId);
-        if (fileSave == null) throw new BuzzException("文件不存在或已删除");
+        if (fileSave == null) throw new BuzzWarnException("文件不存在或已删除");
         // 本地存储
         if (fileSave.getPlatform().startsWith("local-")) {
             return getLocalFile(fileSave, false).getAbsolutePath();
@@ -643,7 +644,7 @@ public class FileSaveBiz extends BaseBiz<FileSaveMapper, FileSave> implements St
     }
 
     public String getFileUrl(String server, FileSave fileSave) {
-        if (fileSave == null) throw new BuzzException("文件不存在或已删除");
+        if (fileSave == null) throw new BuzzWarnException("文件不存在或已删除");
         // 本地存储
         if (fileSave.getPlatform().startsWith("local-")) {
             return buildLocalFileUrl(server, fileSave.getId());

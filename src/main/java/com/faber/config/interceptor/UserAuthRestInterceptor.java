@@ -23,6 +23,7 @@ import com.faber.core.context.TenantContext;
 import com.faber.core.exception.auth.UserTokenException;
 import com.faber.core.exception.auth.UserNoPermissionException;
 import com.faber.core.exception.BuzzException;
+import com.faber.core.exception.BuzzWarnException;
 import com.faber.core.vo.msg.BaseRet;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -161,7 +162,7 @@ public class UserAuthRestInterceptor extends AbstractInterceptor {
         }
         FileSave file = fileSaveBiz.getById(fileId);
         if (file == null) {
-            throw new BuzzException("文件不存在或已删除");
+            throw new BuzzWarnException("文件不存在或已删除");
         }
         if (!fileSaveBiz.isPrivateQiniu(file)) {
             return false;
