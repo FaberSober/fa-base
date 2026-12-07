@@ -1,16 +1,12 @@
 package com.faber.api.base.admin.biz;
 
-import cn.hutool.core.util.ClassUtil;
-import cn.hutool.core.util.StrUtil;
 import jakarta.annotation.Resource;
 
-import com.baomidou.mybatisplus.annotation.IEnum;
 import com.faber.api.base.admin.entity.Dict;
 import com.faber.api.base.admin.entity.DictData;
 import com.faber.api.base.admin.enums.DictTypeEnum;
 import com.faber.api.base.admin.mapper.DictMapper;
 import com.faber.core.exception.BuzzException;
-import com.faber.core.exception.NoDataException;
 import com.faber.core.service.DictService;
 import com.faber.core.utils.FaEnumUtils;
 import com.faber.core.vo.utils.DictOption;
@@ -27,8 +23,6 @@ import java.util.*;
 public class DictBiz extends BaseTreeBiz<DictMapper, Dict> implements DictService {
 
     @Resource DictDataBiz dictDataBiz;
-
-    private static final Map<String, Object> enumClassCache = new HashMap<>();
 
     @Override
     public boolean save(Dict entity) {
@@ -105,25 +99,7 @@ public class DictBiz extends BaseTreeBiz<DictMapper, Dict> implements DictServic
     }
 
     public <T extends Serializable> List<DictOption<T>> listEnum(String enumName) {
-        Class<? extends IEnum<T>> clazz = null;
-
-        if (enumClassCache.containsKey(enumName)) {
-            clazz = (Class<? extends IEnum<T>>) enumClassCache.get(enumName);
-            return FaEnumUtils.toOptions(clazz);
-        }
-
-        Set<Class<?>> set = ClassUtil.scanPackage("com.faber", i -> {
-            return IEnum.class.isAssignableFrom(i) && StrUtil.equals(i.getSimpleName(), enumName);
-        });
-        if (set.size() == 0) throw new NoDataException();
-        if (set.size() >  1) throw new BuzzException("找到多个同名的枚举【" + enumName + "】，请联系管理员");
-
-        if (set.iterator().hasNext()) {
-            clazz = (Class<? extends IEnum<T>>) set.iterator().next();
-            enumClassCache.put(enumName, clazz);
-            return FaEnumUtils.toOptions(clazz);
-        }
-        throw new BuzzException("未找到或找到多个同名的枚举【" + enumName + "】，请联系管理员");
+        return FaEnumUtils.toOptions(FaEnumUtils.<T>findEnumClass(enumName));
     }
 
 }
