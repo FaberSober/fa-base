@@ -10,6 +10,7 @@ import com.faber.api.base.admin.vo.ret.FilePreviewTicketRetVo;
 import com.faber.core.context.BaseContextHandler;
 import com.faber.core.context.TenantContext;
 import com.faber.core.exception.BuzzException;
+import com.faber.core.exception.BuzzWarnException;
 import com.faber.core.utils.FaFileUtils;
 import com.faber.core.utils.FaRedisUtils;
 import jakarta.annotation.Resource;
@@ -168,7 +169,7 @@ public class FilePreviewTicketBiz {
     private FileSave getFileOrThrow(String fileId) {
         FileSave fileSave = fileSaveBiz.getById(fileId);
         if (fileSave == null) {
-            throw new BuzzException("文件不存在或已删除");
+            throw new BuzzWarnException("文件不存在或已删除");
         }
         return fileSave;
     }

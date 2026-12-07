@@ -1,9 +1,12 @@
 package com.faber.config.interceptor;
 
 import cn.dev33.satoken.stp.StpUtil;
+import com.faber.api.base.admin.biz.FileSaveBiz;
 import com.faber.api.base.admin.biz.UserBiz;
 import com.faber.api.base.admin.entity.User;
+import com.faber.core.annotation.FaFileAccess;
 import com.faber.core.config.annotation.AdminOpr;
+import com.faber.core.exception.BuzzWarnException;
 import com.faber.core.exception.auth.UserNoPermissionException;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -11,6 +14,9 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.servlet.HandlerMapping;
+
+import java.util.Map;
 
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -45,6 +51,25 @@ class UserAuthRestInterceptorTest {
     static class AdminController {
         @AdminOpr
         public void save() {
+        }
+    }
+
+    @Test
+    void missingFileUsesWarningException() throws Exception {
+        UserAuthRestInterceptor interceptor = new UserAuthRestInterceptor();
+        ReflectionTestUtils.setField(interceptor, "fileSaveBiz", mock(FileSaveBiz.class));
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE, Map.of("fileId", "missing"));
+        HandlerMethod handler = new HandlerMethod(new FileController(), "download");
+
+        BuzzWarnException exception = assertThrows(BuzzWarnException.class,
+                () -> interceptor.preHandle(request, new MockHttpServletResponse(), handler));
+        assertEquals("文件不存在或已删除", exception.getMessage());
+    }
+
+    static class FileController {
+        @FaFileAccess
+        public void download() {
         }
     }
 

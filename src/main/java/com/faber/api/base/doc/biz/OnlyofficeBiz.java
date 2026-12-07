@@ -16,7 +16,7 @@ import com.faber.api.base.doc.models.filemodel.FileModel;
 import com.faber.api.base.doc.utils.FaFileUtility;
 import com.faber.api.base.doc.vo.ret.OpenFileRetVo;
 import com.faber.core.constant.FaSetting;
-import com.faber.core.exception.BuzzException;
+import com.faber.core.exception.BuzzWarnException;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 
@@ -64,7 +64,7 @@ public class OnlyofficeBiz {
      */
     public FileModel openFileModal(String fileId, Mode mode) {
         FileSave fileSave = fileSaveBiz.getById(fileId);
-        if (fileSave == null) throw new BuzzException("文件不存在或已删除");
+        if (fileSave == null) throw new BuzzWarnException("文件不存在或已删除");
 
         FileModel fileModel = SpringUtil.getBean(FileModel.class);
         fileModel.setType(Type.desktop);
