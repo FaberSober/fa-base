@@ -1308,7 +1308,7 @@ INSERT INTO base_config_sys (id, data, crt_time, crt_user, crt_name, crt_host, u
 
 INSERT INTO base_department (id, name, description, parent_id, sort, type, manager_id, crt_time, crt_user, crt_name, crt_host, upd_time, upd_user, upd_name, upd_host, deleted) VALUES ('1', '办公室', '', '0', 1, NULL, '1', TIMESTAMP '2020-06-26 16:07:35', '1', 'admin', '123.116.43.116', TIMESTAMP '2020-06-26 16:07:35', '1', 'admin', '123.116.43.116', 0);
 
-INSERT INTO base_department (id, name, description, parent_id, sort, type, manager_id, crt_time, crt_user, crt_name, crt_host, upd_time, upd_user, upd_name, upd_host, deleted) VALUES ('c1eafdca1d4bd02b90c4cd15e3528e66', '部门1', NULL, '1', 0, NULL, NULL, TIMESTAMP '2022-12-08 17:19:03', '1', '超级管理员', '127.0.0.1', TIMESTAMP '2022-12-08 21:49:02', '1', '超级管理员', '221.231.169.192', 0);
+INSERT INTO base_department (id, name, description, parent_id, sort, type, manager_id, crt_time, crt_user, crt_name, crt_host, upd_time, upd_user, upd_name, upd_host, deleted) VALUES ('c1eafdca1d4bd02b90c4cd15e3528e66', '后勤小组', NULL, '1', 0, NULL, NULL, TIMESTAMP '2022-12-08 17:19:03', '1', '超级管理员', '127.0.0.1', TIMESTAMP '2022-12-08 21:49:02', '1', '超级管理员', '221.231.169.192', 0);
 
 INSERT INTO base_dict (id, code, name, parent_id, sort_id, description, options, crt_time, crt_user, crt_name, crt_host, upd_time, upd_user, upd_name, upd_host, deleted) VALUES (2, 'common', '常用字典', 0, 3, NULL, '[]', TIMESTAMP '2022-12-10 18:29:12', '1', 'admin', '127.0.0.1', TIMESTAMP '2022-12-10 18:29:13', '1', '超级管理员', '192.168.58.1', 1);
 
