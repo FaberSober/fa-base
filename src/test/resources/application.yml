@@ -63,13 +63,14 @@ spring:
           service-base-url: http://localhost
 
   #redis-cache 相关，这里是springboot2.x的redis配置，与下面ace-cache的配置重复，但是都不能删除，后续要改进
-  redis:
-    host: ${REDIS_HOST:localhost}
-    port: ${REDIS_PORT:6379}
-    database: 0
-    timeout: 2000
-    password: ~
-    sysName: fa-tenant-web #默认key前缀
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      database: 0
+      timeout: 2000
+      password: ~
+      sysName: fa-tenant-web #默认key前缀
 
   servlet:
     multipart:
