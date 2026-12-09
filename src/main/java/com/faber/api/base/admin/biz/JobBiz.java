@@ -4,6 +4,7 @@ import cn.hutool.core.date.DateUtil;
 import com.faber.api.base.admin.flow.RegisteredJobService;
 import com.faber.api.base.admin.vo.ret.RegisteredJobVo;
 import cn.hutool.core.util.ObjUtil;
+import cn.hutool.core.util.StrUtil;
 import com.faber.api.base.admin.entity.Job;
 import com.faber.api.base.admin.flow.JobFlowDefinitionValidator;
 import com.faber.api.base.admin.flow.JobFlowPreflight;
@@ -19,6 +20,7 @@ import java.io.Serializable;
 import com.faber.config.quartz.JobTask;
 import com.faber.core.annotation.FaJob;
 import com.faber.core.exception.BuzzException;
+import com.faber.core.exception.BuzzWarnException;
 import com.faber.core.exception.NoDataException;
 import com.faber.core.vo.utils.DictOption;
 import com.faber.core.web.biz.BaseBiz;
@@ -408,16 +410,25 @@ public class JobBiz extends BaseBiz<JobMapper, Job> {
             throw new BuzzException("更新调度状态失败");
     }
 
-    public List<String> quartzLatest(String cron, Integer times) throws ParseException  {
-        if (times > 20) {
-            throw new BuzzException("times should less then 20.");
+    public List<String> quartzLatest(String cron, Integer times) {
+        if (times == null || times <= 0 || times > 20) {
+            throw new BuzzWarnException("预览次数必须在 1 到 20 之间");
+        }
+        if (StrUtil.isBlank(cron)) {
+            throw new BuzzWarnException("Cron 表达式不能为空");
         }
 
-        CronExpression cronExpression = new CronExpression(cron);
+        final CronExpression cronExpression;
+        try {
+            cronExpression = new CronExpression(cron.trim());
+        } catch (ParseException e) {
+            throw new BuzzWarnException("Cron 表达式格式错误：" + e.getMessage());
+        }
         List<String> nextFireTimes = new ArrayList<>();
         Date date = new Date();
         for (int i = 0; i < times; i++) {
             date = cronExpression.getNextValidTimeAfter(date);
+            if (date == null) break;
             nextFireTimes.add(DateUtil.formatDateTime(date));
         }
         return nextFireTimes;

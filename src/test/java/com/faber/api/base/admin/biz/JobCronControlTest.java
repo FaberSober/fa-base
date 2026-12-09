@@ -4,6 +4,7 @@ import com.faber.api.base.admin.entity.Job;
 import com.faber.api.base.admin.mapper.JobMapper;
 import com.faber.config.quartz.JobTask;
 import com.faber.core.exception.BuzzException;
+import com.faber.core.exception.BuzzWarnException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -43,5 +44,11 @@ class JobCronControlTest {
         assertThrows(BuzzException.class, () -> biz.endJob(10));
         TransactionSynchronizationManager.getSynchronizations().forEach(sync -> sync.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK));
         verify(tasks).startJob(job);
+    }
+    @Test void quartzLatestValidatesCronAndThrowsWarnInsteadOfParseException() {
+        assertEquals(5, biz.quartzLatest("0 30 0 * * ?", 5).size());
+        assertThrows(BuzzWarnException.class, () -> biz.quartzLatest("0 0 ? * *", 5));
+        assertThrows(BuzzWarnException.class, () -> biz.quartzLatest(" ", 5));
+        assertThrows(BuzzWarnException.class, () -> biz.quartzLatest("0 30 0 * * ?", 25));
     }
 }
