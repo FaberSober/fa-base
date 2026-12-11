@@ -64,6 +64,7 @@ public class BaseCalendarDayBiz extends BaseBiz<BaseCalendarDayMapper, BaseCalen
     /** 按日历日期幂等保存，不因重复导入产生重复事实。 */
     @Transactional(rollbackFor = Exception.class)
     public List<BaseCalendarDay> upsertBatch(CalendarDayImportReq request) {
+        lockCalendarForWrite(request);
         preview(request);
         List<BaseCalendarDay> result = new ArrayList<>();
         for (CalendarDayImportItem item : request.getDays()) {
@@ -130,6 +131,7 @@ public class BaseCalendarDayBiz extends BaseBiz<BaseCalendarDayMapper, BaseCalen
     /** 发布导入批次；发布前再次校验并在同一事务内 upsert。 */
     @Transactional(rollbackFor = Exception.class)
     public CalendarDayImportPreviewVo publish(CalendarDayImportReq request) {
+        lockCalendarForWrite(request);
         CalendarDayImportPreviewVo preview = preview(request);
         for (CalendarDayImportItem item : request.getDays()) {
             BaseCalendarDay entity = toEntity(request, item);
@@ -210,6 +212,18 @@ public class BaseCalendarDayBiz extends BaseBiz<BaseCalendarDayMapper, BaseCalen
         };
         if (open != shouldOpen) {
             throw new BuzzException("日期类型与开放状态不一致: " + dayType.getValue());
+        }
+    }
+
+    private void lockCalendarForWrite(CalendarDayImportReq request) {
+        validateRequest(request);
+        String code = normalizeCode(request.getCalendarCode());
+        BaseCalendar calendar = calendarMapper.selectOne(Wrappers.<BaseCalendar>lambdaQuery()
+                .eq(BaseCalendar::getCalendarCode, code)
+                .eq(BaseCalendar::getEnabled, ENABLED)
+                .last("FOR UPDATE"));
+        if (calendar == null) {
+            throw new BuzzException("日历不存在或未启用: " + code);
         }
     }
 

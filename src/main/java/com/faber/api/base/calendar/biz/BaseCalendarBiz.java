@@ -1,10 +1,13 @@
 package com.faber.api.base.calendar.biz;
 
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.faber.api.base.calendar.entity.BaseCalendar;
+import com.faber.api.base.calendar.mapper.BaseCalendarDayMapper;
 import com.faber.api.base.calendar.mapper.BaseCalendarMapper;
 import com.faber.core.exception.BuzzException;
 import com.faber.core.web.biz.BaseBiz;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.io.Serializable;
 import java.util.Locale;
@@ -12,6 +15,12 @@ import java.util.Locale;
 /** 统一日历定义管理。日历编码一旦被使用，不允许通过后台修改。 */
 @Service
 public class BaseCalendarBiz extends BaseBiz<BaseCalendarMapper, BaseCalendar> {
+
+    private final BaseCalendarDayMapper calendarDayMapper;
+
+    public BaseCalendarBiz(BaseCalendarDayMapper calendarDayMapper) {
+        this.calendarDayMapper = calendarDayMapper;
+    }
 
     @Override
     public boolean save(BaseCalendar entity) {
@@ -37,8 +46,19 @@ public class BaseCalendarBiz extends BaseBiz<BaseCalendarMapper, BaseCalendar> {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public boolean removeById(Serializable id) {
-        throw new BuzzException("统一日历不支持删除，请停用日历");
+        BaseCalendar calendar = baseMapper.selectOne(Wrappers.<BaseCalendar>lambdaQuery()
+                .eq(BaseCalendar::getId, id)
+                .last("FOR UPDATE"));
+        if (calendar == null) {
+            return false;
+        }
+        calendarDayMapper.deleteByCalendarCodeIgnoreLogic(calendar.getCalendarCode());
+        if (baseMapper.deleteByIdIgnoreLogic(id) != 1) {
+            throw new BuzzException("删除日历失败");
+        }
+        return true;
     }
 
     private void normalize(BaseCalendar entity) {
