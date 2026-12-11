@@ -1,11 +1,18 @@
 package com.faber.api.base.admin.biz;
 
+import cn.hutool.core.map.MapUtil;
+
 import com.faber.api.base.admin.entity.Category;
 import com.faber.api.base.admin.enums.CategoryModuleEnum;
 import com.faber.api.base.admin.mapper.CategoryMapper;
 import com.faber.api.base.admin.service.CategoryReferenceChecker;
 import com.faber.core.constant.CommonConstants;
 import com.faber.core.exception.BuzzException;
+import com.faber.core.vo.query.Condition;
+import com.faber.core.vo.query.ConditionGroup;
+import com.faber.core.vo.query.QueryParams;
+import com.faber.core.vo.query.enums.ConditionGroupTypeEnum;
+import com.faber.core.vo.query.enums.ConditionOprEnum;
 import com.faber.core.vo.tree.TreeNode;
 import com.faber.core.vo.tree.TreePosChangeVo;
 import com.faber.core.web.biz.BaseTreeBiz;
@@ -72,6 +79,31 @@ public class CategoryBiz extends BaseTreeBiz<CategoryMapper, Category> {
     public List<Category> findAllChildren(Integer id, CategoryModuleEnum module) {
         requireById(id, module);
         return super.findAllChildren(id);
+    }
+
+    public void applyCategoryTreeFilter(QueryParams query, CategoryModuleEnum module) {
+        Integer categoryId = MapUtil.getInt(query.getQuery(), "categoryIdSuper");
+        query.getQuery().remove("categoryIdSuper");
+        if (categoryId == null) return;
+
+        if (categoryId == CommonConstants.ROOT) {
+            Condition uncategorized = new Condition();
+            uncategorized.setKey("categoryId");
+            uncategorized.setOpr(ConditionOprEnum.IS_NULL);
+
+            Condition root = new Condition();
+            root.setKey("categoryId");
+            root.setOpr(ConditionOprEnum.EQ);
+            root.setValue(CommonConstants.ROOT);
+
+            ConditionGroup group = new ConditionGroup();
+            group.setType(ConditionGroupTypeEnum.OR);
+            group.setCondList(List.of(uncategorized, root));
+            query.addConditionGroup(group);
+            return;
+        }
+
+        query.getQuery().put("categoryId#$in", findAllChildren(categoryId, module).stream().map(Category::getId).toList());
     }
 
     @Override

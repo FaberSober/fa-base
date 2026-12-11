@@ -69,6 +69,9 @@ public class RbacMenu extends BaseDelEntity {
     @ExcelProperty("图标标识")
     private String icon;
 
+    @ExcelIgnore
+    private String iconSvg;
+
     @ExcelProperty("是否启用0-禁用/1-启用")
     private Boolean status;
 

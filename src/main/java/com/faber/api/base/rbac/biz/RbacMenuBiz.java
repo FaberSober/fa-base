@@ -3,6 +3,7 @@ package com.faber.api.base.rbac.biz;
 import java.io.IOException;
 import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -170,6 +171,7 @@ public class RbacMenuBiz extends BaseTreeBiz<RbacMenuMapper, RbacMenu> {
             entity.setTenantRequired(Boolean.TRUE.equals(node.getTenantRequired()));
             entity.setLevel(node.getLevel());
             entity.setIcon(emptyIfNull(node.getIcon()));
+            entity.setIconSvg(node.getIconSvg());
             entity.setStatus(node.getStatus());
             entity.setLinkType(node.getLinkType());
             entity.setLinkUrl(emptyIfNull(node.getLinkUrl()));
@@ -277,7 +279,8 @@ public class RbacMenuBiz extends BaseTreeBiz<RbacMenuMapper, RbacMenu> {
             if (node.getLinkUrl() != null && node.getLinkUrl().length() > 255) {
                 throw new BuzzException("菜单链接地址长度不能超过 255 个字符: " + configKey);
             }
-            node.setIcon(emptyIfNull(node.getIcon()));
+            node.setIconSvg(RbacMenuSvg.validate(node.getIconSvg(), request.getScope()));
+            node.setIcon(node.getIconSvg().isEmpty() ? emptyIfNull(node.getIcon()) : "");
             node.setLinkUrl(emptyIfNull(node.getLinkUrl()));
             node.setTenantRequired(Boolean.TRUE.equals(node.getTenantRequired()));
         }
@@ -331,6 +334,7 @@ public class RbacMenuBiz extends BaseTreeBiz<RbacMenuMapper, RbacMenu> {
             boolean sorted = !Objects.equals(current.getSort(), node.getSort());
             boolean updated = !Objects.equals(current.getName(), node.getName())
                     || !Objects.equals(emptyIfNull(current.getIcon()), node.getIcon())
+                    || !Objects.equals(emptyIfNull(current.getIconSvg()), node.getIconSvg())
                     || !Objects.equals(current.getStatus(), node.getStatus())
                     || !Objects.equals(current.getTenantRequired(), node.getTenantRequired())
                     || !Objects.equals(current.getLinkType(), node.getLinkType())
@@ -521,6 +525,7 @@ public class RbacMenuBiz extends BaseTreeBiz<RbacMenuMapper, RbacMenu> {
         if (current == null) {
             throw new BuzzException("菜单不存在");
         }
+        prepareIconWrite(entity, current);
         String configKey = StrUtil.trim(entity.getConfigKey());
         if (StrUtil.isBlank(configKey)) {
             configKey = current.getConfigKey();
@@ -562,6 +567,38 @@ public class RbacMenuBiz extends BaseTreeBiz<RbacMenuMapper, RbacMenu> {
     }
 
     @FaCacheClear(pre = "rbac:")
+    @Transactional(rollbackFor = Exception.class)
+    @Override
+    public boolean saveOrUpdate(RbacMenu entity) {
+        prepareBatchIconWrite(entity);
+        return super.saveOrUpdate(entity);
+    }
+
+    @FaCacheClear(pre = "rbac:")
+    @Transactional(rollbackFor = Exception.class)
+    @Override
+    public boolean updateBatchById(Collection<RbacMenu> entities, int batchSize) {
+        entities.forEach(this::prepareBatchIconWrite);
+        return super.updateBatchById(entities, batchSize);
+    }
+
+    @FaCacheClear(pre = "rbac:")
+    @Transactional(rollbackFor = Exception.class)
+    @Override
+    public boolean saveOrUpdateBatch(Collection<RbacMenu> entities, int batchSize) {
+        entities.forEach(this::prepareBatchIconWrite);
+        return super.saveOrUpdateBatch(entities, batchSize);
+    }
+
+    @Override
+    public boolean saveBatch(Collection<RbacMenu> entities, int batchSize) {
+        for (RbacMenu entity : entities) {
+            if (entity.getIconSvg() != null) prepareIconWrite(entity, null);
+        }
+        return super.saveBatch(entities, batchSize);
+    }
+
+    @FaCacheClear(pre = "rbac:")
     @Override
     public void moveUp(Serializable id) {
         super.moveUp(id);
@@ -591,11 +628,36 @@ public class RbacMenuBiz extends BaseTreeBiz<RbacMenuMapper, RbacMenu> {
 
     @Override
     protected void saveBefore(RbacMenu entity) {
+        if (entity.getId() == null && entity.getIconSvg() != null) {
+            prepareIconWrite(entity, null);
+        }
         if (entity.getId() == null && StrUtil.isBlank(entity.getConfigKey())) {
             entity.setConfigKey(generateConfigKey());
         }
         if (entity.getId() == null && entity.getTenantRequired() == null) {
             entity.setTenantRequired(false);
+        }
+    }
+
+    private void prepareBatchIconWrite(RbacMenu entity) {
+        boolean needsCurrent = entity.getScope() == null && StrUtil.isNotBlank(entity.getIconSvg())
+                || entity.getScope() == RbacMenuScopeEnum.APP && entity.getIcon() == null && entity.getIconSvg() == null;
+        RbacMenu current = needsCurrent && entity.getId() != null ? getById(entity.getId()) : null;
+        prepareIconWrite(entity, current);
+    }
+
+    private void prepareIconWrite(RbacMenu entity, RbacMenu current) {
+        RbacMenuScopeEnum scope = entity.getScope();
+        if (scope == null && current != null) {
+            scope = current.getScope();
+        }
+        if (entity.getIcon() != null || entity.getIconSvg() != null) {
+            String svg = RbacMenuSvg.validate(entity.getIconSvg(), scope);
+            entity.setIconSvg(svg);
+            // 空字符串让 MyBatis-Plus 在切换图标来源时实际更新另一列。
+            entity.setIcon(svg.isEmpty() ? emptyIfNull(entity.getIcon()) : "");
+        } else if (scope != RbacMenuScopeEnum.WEB && current != null && StrUtil.isNotBlank(current.getIconSvg())) {
+            throw new BuzzException("请先清除自定义 SVG 图标再变更菜单范围");
         }
     }
 
