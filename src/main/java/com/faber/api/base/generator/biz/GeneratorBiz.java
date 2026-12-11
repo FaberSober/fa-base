@@ -114,6 +114,7 @@ public class GeneratorBiz {
 
             log.debug("----- 复制前端代码 ----->>>>");
             copyOneJava(codeGenReqVo, columnVoList, tableVo, GeneratorTypeEnum.RN_MODAL);
+            copyOneJava(codeGenReqVo, columnVoList, tableVo, GeneratorTypeEnum.RN_VIEW);
             copyOneJava(codeGenReqVo, columnVoList, tableVo, GeneratorTypeEnum.RN_LIST);
         }
     }

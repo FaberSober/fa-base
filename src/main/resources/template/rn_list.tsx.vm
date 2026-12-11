@@ -1,38 +1,49 @@
-import React from 'react';
-import { DownloadOutlined, EyeOutlined, SearchOutlined, UploadOutlined } from '@ant-design/icons';
+import { SearchOutlined, UploadOutlined } from '@ant-design/icons';
 import { Button, Form, Input, Space } from 'antd';
-import { AuthDelBtn, BaseBizTable, BaseDrawer, BaseTableUtils, clearForm, FaberTable, FaHref, useDelete, useDeleteByQuery, useExport, useTableQueryParams } from '@fa/ui';
-import { CommonExcelUploadModal } from "@/components";
+import {
+  AuthDelBtn,
+  BaseBizTable,
+  BaseDrawer,
+  BaseTableUtils,
+  clearForm,
+  CompactSystemList,
+  ExportExcelButton,
+  type FaberTable,
+  TableActionButton,
+  useDelete,
+  useDeleteByQuery,
+  useTableQueryParams,
+} from '@fa/ui';
+import { CommonExcelUploadModal, compactSystemColumns } from '@features/fa-admin-pages/components';
 import { ${secondModuleName}Api as api } from '@/services';
-import { ${moduleNameUpperCaseFirstOne} } from '@/types';
+import type { ${moduleNameUpperCaseFirstOne} } from '@/types';
 import ${className}Modal from './modal/${className}Modal';
 import ${className}View from './cube/${className}View';
 
-const serviceName = '${comments}';
-const biz = '${tableName}';
+const serviceName = $json.quote($comments);
+const biz = $json.quote($tableName);
 
 /**
- * ${comments}表格查询
+ * 业务列表
  */
 export default function ${className}List() {
   const [form] = Form.useForm();
 
   const { queryParams, setFormValues, handleTableChange, setSceneId, setConditionList, fetchPageList, loading, list, paginationProps } =
-          useTableQueryParams<${moduleNameUpperCaseFirstOne}.${className}>(api.page, {}, serviceName)
+    useTableQueryParams<${moduleNameUpperCaseFirstOne}.${className}>(api.page, {}, serviceName);
 
-  const [handleDelete] = useDelete<${pkColAttrTsType}>(api.remove, fetchPageList, serviceName)
-  const [exporting, fetchExportExcel] = useExport(api.exportExcel, queryParams)
-  const [_, deleteByQuery] = useDeleteByQuery(api.removeByQuery, queryParams, fetchPageList);
+  const [handleDelete] = useDelete<${pkColAttrTsType}>(api.remove, fetchPageList, serviceName);
+  const [, deleteByQuery] = useDeleteByQuery(api.removeByQuery, queryParams, fetchPageList);
 
   /** 生成表格字段List */
   function genColumns() {
     const { sorter } = queryParams;
-    return [
+    return compactSystemColumns<${moduleNameUpperCaseFirstOne}.${className}>([
 #foreach ($column in $columns)
 #if($column.columnName == $pk.columnName)
-      BaseTableUtils.genIdColumn('${column.columnComment}', '${column.attrname}', 70, sorter),
+      BaseTableUtils.genIdColumn($json.quote($column.columnComment), '${column.attrname}', 70, sorter),
 #elseif ($column.attrname != 'crtTime' and $column.attrname != 'crtUser' and $column.attrname != 'crtName' and $column.attrname != 'crtHost' and $column.attrname != 'updTime' and $column.attrname != 'updUser' and $column.attrname != 'updName' and $column.attrname != 'updHost' and $column.attrname != 'deleted')
-      BaseTableUtils.genSimpleSorterColumn('${column.columnComment}', '${column.attrname}', 100, sorter),
+      BaseTableUtils.genSimpleSorterColumn($json.quote($column.columnComment), '${column.attrname}', 100, sorter),
 #end
 #end
       ...BaseTableUtils.genCtrColumns(sorter),
@@ -41,50 +52,55 @@ export default function ${className}List() {
         title: '操作',
         dataIndex: 'menu',
         render: (_, r) => (
-          <Space>
-            <BaseDrawer triggerDom={<FaHref text="查看" icon={<EyeOutlined />} />}>
+          <Space size={4}>
+            <BaseDrawer triggerDom={<TableActionButton>查看</TableActionButton>}>
               <${className}View item={r} />
             </BaseDrawer>
-            <${className}Modal editBtn title={`编辑${serviceName}信息`} record={r} fetchFinish={fetchPageList} />
-            <AuthDelBtn handleDelete={() => handleDelete(r.id)} />
+            <${className}Modal editBtn title={'编辑' + serviceName + '信息'} record={r} fetchFinish={fetchPageList} />
+            <AuthDelBtn showIcon={false} handleDelete={() => handleDelete(r.${pk.attrname})} />
           </Space>
         ),
-        width: 170,
+        width: 152,
+        minWidth: 152,
         fixed: 'right',
         tcRequired: true,
         tcType: 'menu',
       },
-    ] as FaberTable.ColumnsProp<${moduleNameUpperCaseFirstOne}.${className}>[];
+    ] satisfies FaberTable.ColumnsProp<${moduleNameUpperCaseFirstOne}.${className}>[], ['${pk.attrname}']);
   }
 
   return (
-    <div className="fa-full-content-p12 fa-flex-column fa-content">
-      <div style={{ display: 'flex', alignItems: 'center', position: 'relative', padding: 8 }}>
-        <div className="fa-h3">{serviceName}</div>
-        <div style={{ flex: 1, display: 'flex', justifyContent: 'flex-end' }}>
-          <Form form={form} layout="inline" onFinish={setFormValues}>
-            <Form.Item name="_search" label="搜索">
-              <Input placeholder="请输入搜索内容" allowClear />
-            </Form.Item>
-
-            <Space>
-              <Button htmlType="submit" loading={loading} icon={<SearchOutlined />}>查询</Button>
-              <Button onClick={() => clearForm(form)}>重置</Button>
-              <${className}Modal addBtn title={`新增${serviceName}信息`} fetchFinish={fetchPageList} />
-              <Button loading={exporting} icon={<DownloadOutlined />} onClick={fetchExportExcel}>导出</Button>
-              <CommonExcelUploadModal fetchFinish={fetchPageList} apiDownloadTplExcel={api.exportTplExcel} apiImportExcel={api.importExcel} type={biz}>
-                <Button icon={<UploadOutlined />}>上传</Button>
-              </CommonExcelUploadModal>
-            </Space>
-          </Form>
-        </div>
-      </div>
-
+    <CompactSystemList
+      title={serviceName}
+      query={
+        <Form form={form} layout="inline" colon={false} className="fa-system-list-query" onFinish={setFormValues}>
+          <Form.Item name="_search" label="搜索">
+            <Input placeholder="请输入搜索内容" allowClear />
+          </Form.Item>
+          <Space>
+            <Button type="primary" htmlType="submit" loading={loading} icon={<SearchOutlined />}>查询</Button>
+            <Button onClick={() => clearForm(form)}>重置</Button>
+          </Space>
+        </Form>
+      }
+    >
       <BaseBizTable
-        rowKey="id"
+        className="fa-system-list-table"
+        scrollbarPosition="bottom"
+        columnConfigInToolbar
+        topBtns={
+          <Space wrap>
+            <${className}Modal addBtn title={'新增' + serviceName + '信息'} fetchFinish={fetchPageList} />
+            <CommonExcelUploadModal fetchFinish={fetchPageList} apiDownloadTplExcel={api.exportTplExcel} apiImportExcel={api.importExcel} type={biz}>
+              <Button icon={<UploadOutlined />}>导入</Button>
+            </CommonExcelUploadModal>
+            <ExportExcelButton exportApi={api.exportExcel} queryParams={queryParams} />
+          </Space>
+        }
+        rowKey="${pk.attrname}"
         biz={biz}
         columns={genColumns()}
-        pagination={paginationProps}
+        pagination={{ ...paginationProps, size: 'small' }}
         loading={loading}
         dataSource={list}
         onChange={handleTableChange}
@@ -95,6 +111,6 @@ export default function ${className}List() {
         showDeleteByQuery
         onDeleteByQuery={deleteByQuery}
       />
-    </div>
+    </CompactSystemList>
   );
 }

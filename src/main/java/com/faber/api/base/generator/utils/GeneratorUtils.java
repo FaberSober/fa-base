@@ -1,6 +1,7 @@
 package com.faber.api.base.generator.utils;
 
 import cn.hutool.core.util.StrUtil;
+import cn.hutool.json.JSONUtil;
 import com.faber.api.base.generator.vo.req.CodeGenReqVo;
 import com.faber.api.base.generator.vo.ret.ColumnVo;
 import com.faber.api.base.generator.vo.ret.TableVo;
@@ -101,6 +102,7 @@ public class GeneratorUtils {
         templates.add("template/rn_service.ts.vm");
         templates.add("template/rn_list.tsx.vm");
         templates.add("template/rn_modal.tsx.vm");
+        templates.add("template/rn_view.tsx.vm");
         templates.add("template/rn_prop.ts.vm");
         return templates;
     }
@@ -147,6 +149,8 @@ public class GeneratorUtils {
         //没主键，则第一个字段为主键
         if (pkCol == null) {
             pkCol = columns.get(0);
+            pkColAttrType = pkCol.getAttrType();
+            pkColAttrTsType = pkCol.getAttrTsType();
         }
 
         //设置velocity资源加载器
@@ -158,6 +162,7 @@ public class GeneratorUtils {
         Map<String, Object> map = new HashMap<>();
         map.put("tableName", table.getTableName());
         map.put("comments", table.getTableComment());
+        map.put("json", new JSONUtil());
         map.put("pk", pkCol);
         map.put("pkColAttrType", pkColAttrType);
         map.put("pkColAttrTsType", pkColAttrTsType);

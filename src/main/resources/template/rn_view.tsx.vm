@@ -1,21 +1,33 @@
-import React from 'react';
-import { ${moduleNameUpperCaseFirstOne} } from '@/types';
-import { Descriptions } from "antd";
-
+import { Descriptions, type DescriptionsProps } from 'antd';
+import type { ${moduleNameUpperCaseFirstOne} } from '@/types';
 
 export interface ${className}ViewProps {
   item: ${moduleNameUpperCaseFirstOne}.${className};
 }
 
+function renderFieldValue(value: unknown) {
+  if (value === null || value === undefined || value === '') return '—';
+  if (typeof value === 'boolean') return value ? '是' : '否';
+  if (typeof value === 'object') return JSON.stringify(value);
+  return String(value);
+}
+
 /**
- * ${comments}实体详情查看
+ * 详情查看
  */
-export default function ${className}View({item}: ${className}ViewProps) {
-  return (
-    <Descriptions column={1} bordered>
+export default function ${className}View({ item }: ${className}ViewProps) {
+  const items: DescriptionsProps['items'] = [
 #foreach($column in $columns)
-      <Descriptions.Item label="${column.columnComment}">{item.${column.attrname}}</Descriptions.Item>
+    { key: '${column.attrname}', label: $json.quote($column.columnComment), children: renderFieldValue(item.${column.attrname}) },
 #end
-    </Descriptions>
-  )
+  ];
+
+  return (
+    <Descriptions
+      bordered
+      column={1}
+      items={items}
+      styles={{ label: { width: 120 }, content: { overflowWrap: 'anywhere' } }}
+    />
+  );
 }

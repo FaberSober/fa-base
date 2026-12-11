@@ -1,49 +1,30 @@
-import React, { useState } from 'react';
-import { get } from 'lodash';
+import { useState } from 'react';
+import { PlusOutlined } from '@ant-design/icons';
 import { Button, Form, Input } from 'antd';
-import { EditOutlined, PlusOutlined } from "@ant-design/icons";
-import { useApiLoading, DragModal, FaHref, FaUtils, CommonModalProps } from '@fa/ui';
+import { type CommonModalProps, DragModal, Fa, FaUtils, TableActionButton, useApiLoading } from '@fa/ui';
 import { ${secondModuleName}Api as api } from '@/services';
-import { ${moduleNameUpperCaseFirstOne} } from '@/types';
-
+import type { ${moduleNameUpperCaseFirstOne} } from '@/types';
 
 /**
- * ${comments}实体新增、编辑弹框
+ * 新增和编辑弹框
  */
 export default function ${className}Modal({ children, title, record, fetchFinish, addBtn, editBtn, ...props }: CommonModalProps<${moduleNameUpperCaseFirstOne}.${className}>) {
-  const loading = useApiLoading([ api.getUrl('save'), api.getUrl('update')]);
-  const [form] = Form.useForm();
+  const [form] = Form.useForm<Partial<${moduleNameUpperCaseFirstOne}.${className}>>();
+  const loading = useApiLoading([api.getUrl('save'), api.getUrl('update')]);
 
   const [open, setOpen] = useState(false);
 
-  /** 新增Item */
-  function invokeInsertTask(params: any) {
-    api.save(params).then((res) => {
-      FaUtils.showResponse(res, '新增${comments}');
-      setOpen(false);
-      if (fetchFinish) fetchFinish();
-    })
-  }
+  async function onFinish(fieldsValue: Partial<${moduleNameUpperCaseFirstOne}.${className}>) {
+    if (loading) return;
 
-  /** 更新Item */
-  function invokeUpdateTask(params: any) {
-    api.update(params.id, params).then((res) => {
-      FaUtils.showResponse(res, '更新${comments}');
-      setOpen(false);
-      if (fetchFinish) fetchFinish();
-    })
-  }
+    const response = record
+      ? await api.update(record.${pk.attrname}, { ...record, ...fieldsValue })
+      : await api.save(fieldsValue);
 
-  /** 提交表单 */
-  function onFinish(fieldsValue: any) {
-    const values = {
-      ...fieldsValue,
-      // birthday: FaUtils.getDateStr000(fieldsValue.birthday),
-    };
-    if (record) {
-      invokeUpdateTask({ ...record, ...values });
-    } else {
-      invokeInsertTask({ ...values });
+    if (response.status === Fa.RES_CODE.OK) {
+      FaUtils.showResponse(response, (record ? '更新' : '新增') + $json.quote($comments));
+      setOpen(false);
+      fetchFinish?.();
     }
   }
 
@@ -52,25 +33,22 @@ export default function ${className}Modal({ children, title, record, fetchFinish
 #foreach($column in $columns)
 #if($column.columnName == $pk.columnName)
 #elseif ($column.attrname != 'crtTime' and $column.attrname != 'crtUser' and $column.attrname != 'crtName' and $column.attrname != 'crtHost' and $column.attrname != 'updTime' and $column.attrname != 'updUser' and $column.attrname != 'updName' and $column.attrname != 'updHost' and $column.attrname != 'deleted')
-      ${column.attrname}: get(record, '${column.attrname}'),
+      ${column.attrname}: record?.${column.attrname},
 #end
 #end
-      // birthday: FaUtils.getInitialKeyTimeValue(record, 'birthday'),
-    }
+    };
   }
 
   function showModal() {
-    setOpen(true)
-    form.setFieldsValue(getInitialValues())
+    setOpen(true);
+    form.setFieldsValue(getInitialValues());
   }
 
   return (
     <span>
-      <span onClick={showModal}>
-        {children}
-        {addBtn && <Button icon={<PlusOutlined />} type="primary">新增</Button>}
-        {editBtn && <FaHref icon={<EditOutlined />} text="编辑" />}
-      </span>
+      {children && <span onClick={showModal}>{children}</span>}
+      {addBtn && <Button icon={<PlusOutlined />} type="primary" onClick={showModal}>新增</Button>}
+      {editBtn && <TableActionButton onClick={showModal}>编辑</TableActionButton>}
       <DragModal
         title={title}
         open={open}
@@ -80,17 +58,17 @@ export default function ${className}Modal({ children, title, record, fetchFinish
         width={800}
         {...props}
       >
-        <Form form={form} onFinish={onFinish} className='fa-grid2 fa-mt12' {...FaUtils.formItemHalfLayout}>
+        <Form form={form} onFinish={onFinish} className="fa-grid2 fa-mt12" {...FaUtils.formItemHalfLayout}>
 #foreach($column in $columns)
 #if($column.columnName == $pk.columnName)
 #elseif ($column.attrname != 'crtTime' and $column.attrname != 'crtUser' and $column.attrname != 'crtName' and $column.attrname != 'crtHost' and $column.attrname != 'updTime' and $column.attrname != 'updUser' and $column.attrname != 'updName' and $column.attrname != 'updHost' and $column.attrname != 'deleted')
-          <Form.Item name="${column.attrname}" label="${column.columnComment}" rules={[{ required: true }]}>
-            <Input placeholder="请输入${column.columnComment}" />
+          <Form.Item name="${column.attrname}" label={$json.quote($column.columnComment)} rules={[{ required: true }]}>
+            <Input placeholder={'请输入' + $json.quote($column.columnComment)} />
           </Form.Item>
 #end
 #end
         </Form>
       </DragModal>
     </span>
-  )
+  );
 }
