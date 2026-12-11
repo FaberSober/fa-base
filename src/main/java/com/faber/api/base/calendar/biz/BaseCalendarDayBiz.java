@@ -1,5 +1,6 @@
 package com.faber.api.base.calendar.biz;
 
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.faber.api.base.calendar.entity.BaseCalendar;
 import com.faber.api.base.calendar.entity.BaseCalendarDay;
 import com.faber.api.base.calendar.enums.BaseCalendarDayTypeEnum;
@@ -42,11 +43,14 @@ public class BaseCalendarDayBiz extends BaseBiz<BaseCalendarDayMapper, BaseCalen
         normalizeAndValidate(entity);
     }
 
-    /** 查询某个日历的年度日期事实。 */
+    /** 管理端查询年度日期事实，停用的日历仍可查看历史记录。 */
     public List<BaseCalendarDay> listByYear(String calendarCode, int year) {
         String code = normalizeCode(calendarCode);
         validateYear(year);
-        requireEnabledCalendar(code);
+        if (calendarMapper.selectCount(Wrappers.<BaseCalendar>lambdaQuery()
+                .eq(BaseCalendar::getCalendarCode, code)) == 0) {
+            throw new BuzzException("日历不存在: " + code);
+        }
         LocalDate start = LocalDate.of(year, 1, 1);
         LocalDate end = start.plusYears(1);
         return lambdaQuery()

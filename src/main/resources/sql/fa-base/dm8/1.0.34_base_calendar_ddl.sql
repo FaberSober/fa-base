@@ -131,27 +131,3 @@ SELECT 'CN_OA', '中国 OA 工作日历', 'OA', NULL, 'Asia/Shanghai', 1,
        CURRENT_TIMESTAMP, '1', '系统初始化', '127.0.0.1', 0
 FROM DUAL
 WHERE NOT EXISTS (SELECT 1 FROM base_calendar WHERE calendar_code = 'CN_OA');
-
-INSERT INTO base_calendar
-    (calendar_code, name, calendar_type, market, timezone, enabled,
-     crt_time, crt_user, crt_name, crt_host, deleted)
-SELECT 'CN_A_SHARE', '沪深 A 股交易日历', 'TRADING', 'SHSZ', 'Asia/Shanghai', 1,
-       CURRENT_TIMESTAMP, '1', '系统初始化', '127.0.0.1', 0
-FROM DUAL
-WHERE NOT EXISTS (SELECT 1 FROM base_calendar WHERE calendar_code = 'CN_A_SHARE');
-
-INSERT INTO base_calendar
-    (calendar_code, name, calendar_type, market, timezone, enabled,
-     crt_time, crt_user, crt_name, crt_host, deleted)
-SELECT 'HK_STOCK', '港股交易日历', 'TRADING', 'HK', 'Asia/Hong_Kong', 1,
-       CURRENT_TIMESTAMP, '1', '系统初始化', '127.0.0.1', 0
-FROM DUAL
-WHERE NOT EXISTS (SELECT 1 FROM base_calendar WHERE calendar_code = 'HK_STOCK');
-
-INSERT INTO base_calendar
-    (calendar_code, name, calendar_type, market, timezone, enabled,
-     crt_time, crt_user, crt_name, crt_host, deleted)
-SELECT 'US_STOCK', '美股交易日历（预留）', 'TRADING', 'US', 'America/New_York', 0,
-       CURRENT_TIMESTAMP, '1', '系统初始化', '127.0.0.1', 0
-FROM DUAL
-WHERE NOT EXISTS (SELECT 1 FROM base_calendar WHERE calendar_code = 'US_STOCK');
