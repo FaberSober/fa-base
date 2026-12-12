@@ -26,9 +26,11 @@ public class ApiActivityController extends BaseResHandler {
     private final ApiActivityQueryService query;
 
     public record Range(LocalDate start, LocalDate end) {
-        void validate() {
+        void validate(int maxYears) {
             if (start == null || end == null || end.isAfter(LocalDate.now()) || start.isAfter(end)
-                    || start.isBefore(end.minusYears(1).plusDays(1))) throw new BuzzException("请选择不超过一年的有效日期范围");
+                    || start.isBefore(end.minusYears(maxYears).plusDays(1))) {
+                throw new BuzzException("请选择不超过 " + maxYears + " 年的有效日期范围");
+            }
         }
     }
 
@@ -49,7 +51,7 @@ public class ApiActivityController extends BaseResHandler {
             @RequestParam(defaultValue = "false") boolean all, @RequestParam(required = false) String userId,
             @RequestParam(defaultValue = "false") boolean ranking) {
         String id = currentUser();
-        new Range(start, end).validate();
+        new Range(start, end).validate(2);
         if (all || ranking) require(id, "/admin/system/telemetry/apiActivity");
         return ok(query.report(start, end, all ? userId : id, ranking));
     }
@@ -59,7 +61,7 @@ public class ApiActivityController extends BaseResHandler {
         String id = currentUser();
         require(id, "/admin/system/telemetry/apiActivity");
         require(id, "/api/base/telemetry/apiActivity/rebuild#POST");
-        range.validate();
+        range.validate(1);
         return ok(aggregate.rebuildForCaller(range.start(), range.end(), settings.isTenantEnabled()));
     }
 }
