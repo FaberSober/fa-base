@@ -2,6 +2,12 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.faber.api.base.admin.mapper.UserMapper">
 
+    <update id="touchLastOnline">
+        UPDATE base_user SET last_online_time = #{now}
+        WHERE id = #{id} AND deleted = ${logicNotDeleted}
+          AND (last_online_time IS NULL OR last_online_time &lt;= #{cutoff})
+    </update>
+
     <select id="listJoin" resultType="com.faber.api.base.admin.entity.User">
         SELECT t.*, d.name as department_name
         FROM base_user t

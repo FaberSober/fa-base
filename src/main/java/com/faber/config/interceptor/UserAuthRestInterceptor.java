@@ -98,7 +98,7 @@ public class UserAuthRestInterceptor extends AbstractInterceptor {
         // type 1: 读取API信息 —— 携带 API token 头才走 API 认证；网页 jwt 调用回退到下方逻辑
         ApiToken apiToken = getMethodAnno(handler, ApiToken.class);
         if (apiToken != null && StrUtil.isNotEmpty(request.getHeader(faSetting.getApi().getTokenApiHeader()))) {
-            User user = userBiz.getUserFromApiToken();
+            User user = userBiz.getAuthUserFromApiToken();
             userBiz.setUserLogin(user, "api");
             tenantContextResolver.resolve(request, user.getId());
             return super.preHandle(request, response, handler);

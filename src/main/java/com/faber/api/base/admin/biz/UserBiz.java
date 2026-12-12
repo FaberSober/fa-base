@@ -30,6 +30,7 @@ import com.faber.api.base.rbac.entity.RbacRole;
 import com.faber.api.base.tn.biz.TenantUserBiz;
 import com.faber.config.utils.user.UserCheckUtil;
 import com.faber.core.config.redis.annotation.FaCacheClear;
+import lombok.extern.slf4j.Slf4j;
 import com.faber.core.constant.CommonConstants;
 import com.faber.core.constant.FaSetting;
 import com.faber.core.config.validator.validator.ValidUtils;
@@ -55,6 +56,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -68,6 +72,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Date;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -85,6 +90,7 @@ import java.util.stream.Collectors;
  * @author wanghaobin
  * @create 2017-06-08 16:23
  */
+@Slf4j
 @Service
 @Transactional(rollbackFor = Exception.class)
 public class UserBiz extends BaseBiz<UserMapper, User> {
@@ -118,6 +124,9 @@ public class UserBiz extends BaseBiz<UserMapper, User> {
 
     @Autowired
     private RedissonClient redisson;
+
+    @Resource
+    private AuthUserQuery authUserQuery;
 
     @Value("${fa.online-user.touch-interval-seconds:30}")
     private long touchIntervalSeconds;
@@ -781,12 +790,23 @@ public class UserBiz extends BaseBiz<UserMapper, User> {
         entity.setRoleNames(roleNames);
     }
 
+    @Transactional(propagation = Propagation.SUPPORTS, readOnly = true)
     public User getAuthUser(String userId) {
-        return lambdaQuery()
-                .select(User::getId, User::getUsername, User::getName, User::getStatus,
-                        User::getAdminEnabled, User::getLastOnlineTime)
-                .eq(User::getId, userId)
-                .one();
+        AuthUserQuery.AuthUser identity = authUserQuery.find(userId);
+        return identity == null ? null : identity.toUser();
+    }
+
+    private void revokeFrozenUser(User user) {
+        if (Boolean.FALSE.equals(user.getStatus())) revokeSessions(user.getId());
+    }
+
+    private void revokeSessions(Object userId) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                StpUtil.kickout(userId);
+            }
+        });
     }
 
 //    @Cached(name = "user:", key = "#id")
@@ -846,7 +866,9 @@ public class UserBiz extends BaseBiz<UserMapper, User> {
 
         this.updateUserRoles(entity);
 
-        return super.updateById(entity);
+        boolean updated = super.updateById(entity);
+        if (updated) revokeFrozenUser(entity);
+        return updated;
     }
 
     @Override
@@ -854,7 +876,9 @@ public class UserBiz extends BaseBiz<UserMapper, User> {
         if (entityList != null) {
             entityList.forEach(this::ensureSuperAdminStatus);
         }
-        return super.updateBatchById(entityList);
+        boolean updated = super.updateBatchById(entityList);
+        if (updated) entityList.forEach(this::revokeFrozenUser);
+        return updated;
     }
 
     private void ensureSuperAdminStatus(User entity) {
@@ -885,11 +909,13 @@ public class UserBiz extends BaseBiz<UserMapper, User> {
         }
 
         // 可以更新的属性
-        return lambdaUpdate()
+        boolean updated = lambdaUpdate()
                 .set(entity.getStatus() != null, User::getStatus, entity.getStatus())
                 .set(entity.getAdminEnabled() != null, User::getAdminEnabled, entity.getAdminEnabled())
                 .eq(User::getId, entity.getId())
                 .update();
+        if (updated) revokeFrozenUser(entity);
+        return updated;
     }
 
 //    @CacheInvalidate(name = "user:", key = "#id")
@@ -900,7 +926,9 @@ public class UserBiz extends BaseBiz<UserMapper, User> {
             throw new BuzzException("不能删除自身账户");
         }
 
-        return super.removeById(id);
+        boolean removed = super.removeById(id);
+        if (removed) revokeSessions(id);
+        return removed;
     }
 
 
@@ -1072,13 +1100,22 @@ public class UserBiz extends BaseBiz<UserMapper, User> {
     }
 
     public User getUserFromApiToken() {
+        return super.getById(getApiTokenUserId());
+    }
+
+    @Transactional(propagation = Propagation.SUPPORTS, readOnly = true)
+    public User getAuthUserFromApiToken() {
+        return getAuthUser(getApiTokenUserId());
+    }
+
+    private String getApiTokenUserId() {
         HttpServletRequest request = ((ServletRequestAttributes) RequestContextHolder.getRequestAttributes()).getRequest();
         String token = request.getHeader(faSetting.getApi().getTokenApiHeader());
         if (StrUtil.isEmpty(token)) throw new BuzzException("Token Is Empty");
         UserToken userToken = userTokenBiz.getById(token);
         if (userToken == null || !userToken.getValid()) throw new BuzzException("Token Not Valid");
 
-        return super.getById(userToken.getUserId());
+        return userToken.getUserId();
     }
 
     public Long jumpCount(UserJumpCountVo query) {
@@ -1136,6 +1173,7 @@ public class UserBiz extends BaseBiz<UserMapper, User> {
         setUserLogin(userId, "web");
     }
 
+    @Transactional(propagation = Propagation.SUPPORTS)
     public void setUserLogin(User user) {
         setUserLogin(user, "web");
     }
@@ -1145,6 +1183,7 @@ public class UserBiz extends BaseBiz<UserMapper, User> {
         this.setUserLogin(user, device);
     }
 
+    @Transactional(propagation = Propagation.SUPPORTS)
     public void setUserLogin(User user, String device) {
         UserCheckUtil.checkUserValid(user);
 
@@ -1153,18 +1192,19 @@ public class UserBiz extends BaseBiz<UserMapper, User> {
         BaseContextHandler.setUserId(user.getId());
         BaseContextHandler.setLogin(true);
 
+        Duration interval = Duration.ofSeconds(Math.max(1, touchIntervalSeconds));
         Date now = new Date();
-        Date cutoff = new Date(now.getTime() - Math.max(1, touchIntervalSeconds) * 1000L);
+        Date cutoff = new Date(now.getTime() - interval.toMillis());
         if (user.getLastOnlineTime() != null && user.getLastOnlineTime().after(cutoff)) {
             return;
         }
 
-        // 同一用户的并发请求可能读到相同的旧时间，写入时再次检查。
-        this.lambdaUpdate()
-                .eq(User::getId, user.getId())
-                .and(q -> q.isNull(User::getLastOnlineTime).or().le(User::getLastOnlineTime, cutoff))
-                .set(User::getLastOnlineTime, now)
-                .update();
+        try {
+            if (!redisson.getBucket(redisPrefix + ":auth:online:" + user.getId()).setIfAbsent("1", interval)) return;
+        } catch (org.redisson.client.RedisException e) {
+            log.warn("在线时间节流不可用，使用数据库时间条件", e);
+        }
+        baseMapper.touchLastOnline(user.getId(), now, cutoff);
     }
 
     /**
