@@ -1,26 +1,21 @@
 package com.faber.config.filter;
 
 import cn.hutool.core.util.StrUtil;
-import cn.hutool.crypto.SecureUtil;
 import cn.hutool.http.useragent.UserAgent;
 import cn.hutool.http.useragent.UserAgentUtil;
-import cn.hutool.json.JSONUtil;
 import com.faber.api.base.admin.biz.ConfigSysBiz;
 import com.faber.api.base.admin.biz.LogApiBiz;
 import com.faber.api.base.admin.entity.LogApi;
 import com.faber.core.config.filter.wrapper.BodyHttpServletRequestWrapper;
 import com.faber.core.config.filter.wrapper.BodyHttpServletResponseWrapper;
 import com.faber.core.constant.CommonConstants;
-import com.faber.core.constant.FaSetting;
 import com.faber.core.context.BaseContextHandler;
 import com.faber.core.enums.LogCrudEnum;
-import com.faber.core.exception.BuzzException;
-import com.faber.core.utils.FaServletUtil;
 import com.faber.core.utils.IpUtils;
 import com.faber.core.vo.utils.IpAddr;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.io.IOUtils;
+import java.nio.charset.StandardCharsets;
 import org.springframework.util.AntPathMatcher;
 
 import jakarta.servlet.*;
@@ -30,235 +25,138 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.*;
 
-/**
- * 请求重复读取日志记录Filter
- * 1. 包装request，使得请求内容可以多次读取；
- * 2. 包装response，可以读取返回内容；
- * 3. 记录请求日志；
- * 4. 销毁上下文中记录的登录用户信息；
- *
- * @author xu.pengfei
- * @date 2022/11/28 11:39
- */
 @Slf4j
 @WebFilter(filterName = "RequestAgainFilter", urlPatterns = "/api/*", asyncSupported = true)
 public class RequestAgainFilter implements Filter {
 
-    /**
-     * 列表的api不记录日志
-     * TODO 这里要支持写入配置文件中
-     */
-    private static final List<String> NO_LOG_APIS = Arrays.asList("/api/admin/logApi/page", "/api/admin/logLogin/page", "/api/admin/dict/getSystemConfig");
-    private static final List<String> WEBSOCKET_APIS = Arrays.asList("/api/websocket/base");
+    private static final Set<String> NO_LOG_APIS = Set.of("/api/base/admin/logApi/page",
+            "/api/base/admin/logLogin/page", "/api/base/admin/configSys/getSystemConfig");
     private static final AntPathMatcher PATH_MATCHER = new AntPathMatcher();
     private static final Set<String> SKIP_URLS = new HashSet<>();
-    private static final Set<String> SENSITIVE_LOG_HEADERS = new HashSet<>(Arrays.asList(
-            "authorization",
-            "cookie",
-            "faapitoken",
-            "proxy-authorization",
-            "satoken",
-            "token",
-            "x-api-key"
-    ));
+
+    static boolean skipWrapping(HttpServletRequest request, String path) {
+        return matchesSkipUrl(path) || "websocket".equalsIgnoreCase(request.getHeader("upgrade"))
+                || path.contains("/api/websocket/base");
+    }
 
     public static void addSkipUrl(String url) {
         SKIP_URLS.add(url);
     }
 
     @Resource LogApiBiz logApiBiz;
-    @Resource FaSetting faSetting;
     @Resource ConfigSysBiz configSysBiz;
 
     @Override
     public void doFilter(ServletRequest servletRequest, ServletResponse servletResponse, FilterChain filterChain) throws IOException, ServletException {
-        try {
-            long startTime = System.currentTimeMillis();
-            HttpServletRequest request = (HttpServletRequest) servletRequest;
-            HttpServletResponse response = (HttpServletResponse) servletResponse;
+        long startTime = System.currentTimeMillis();
+        HttpServletRequest request = (HttpServletRequest) servletRequest;
+        HttpServletResponse response = (HttpServletResponse) servletResponse;
 
-            // 判断是否是跳过判断的URL
-            String uri = getRequestPath(request);
-            boolean jobLogReadRequest = isJobLogReadRequest(request.getMethod(), uri);
-            if (jobLogReadRequest) {
-                response.setHeader("FaNoLog", "1");
-                response.setHeader("Cache-Control", "private, no-store");
-            }
-            boolean filePreviewRequest = isFilePreviewCredentialRequest(uri);
-            if (filePreviewRequest) {
-                response.setHeader("Cache-Control", "private, no-store");
-                response.setHeader("Referrer-Policy", "no-referrer");
-            }
-            boolean isSkipUrl = matchesSkipUrl(uri);
-            // 判断是否是websocket请求
-            boolean isWebSocket = "websocket".equalsIgnoreCase(request.getHeader("upgrade"));
-            for (String api : WEBSOCKET_APIS) {
-                if (uri.contains(api)) {
-                    isWebSocket = true;
-                    break;
-                }
-            }
-            if (isSkipUrl || isWebSocket) {
-                filterChain.doFilter(servletRequest, servletResponse);
-                return;
-            }
+        // 判断是否是跳过判断的URL
+        String uri = getRequestPath(request);
+        boolean jobLogReadRequest = isJobLogReadRequest(request.getMethod(), uri);
+        if (jobLogReadRequest) {
+            response.setHeader("Cache-Control", "private, no-store");
+        }
+        boolean filePreviewRequest = isFilePreviewCredentialRequest(uri);
+        if (filePreviewRequest) {
+            response.setHeader("Cache-Control", "private, no-store");
+            response.setHeader("Referrer-Policy", "no-referrer");
+        }
+        if (skipWrapping(request, uri) || NO_LOG_APIS.contains(uri) || jobLogReadRequest || filePreviewRequest) {
+            filterChain.doFilter(servletRequest, servletResponse);
+            return;
+        }
 
-            String logSaveLevel = configSysBiz.getConfig().getLogSaveLevel();
-            if ("no".equalsIgnoreCase(logSaveLevel)) { // no log save
-                filterChain.doFilter(servletRequest, servletResponse);
-                return;
-            }
+        String logSaveLevel = configSysBiz.getConfig().getLogSaveLevel();
+        if ("no".equalsIgnoreCase(logSaveLevel)) { // no log save
+            filterChain.doFilter(servletRequest, servletResponse);
+            return;
+        }
 
-            // HEAD类型不记录
-            if ("HEAD".equalsIgnoreCase(request.getMethod())) {
-                filterChain.doFilter(servletRequest, servletResponse);
-                return;
-            }
+        // HEAD类型不记录
+        if ("HEAD".equalsIgnoreCase(request.getMethod())) {
+            filterChain.doFilter(servletRequest, servletResponse);
+            return;
+        }
 
-            BodyHttpServletRequestWrapper requestWrapper = new BodyHttpServletRequestWrapper(request);
-            BodyHttpServletResponseWrapper responseWrapper = new BodyHttpServletResponseWrapper(response);
+        BodyHttpServletRequestWrapper requestWrapper = request instanceof BodyHttpServletRequestWrapper wrapped
+                ? wrapped : new BodyHttpServletRequestWrapper(request);
+        BodyHttpServletResponseWrapper responseWrapper = new BodyHttpServletResponseWrapper(response);
+        String urlFrom = request.getHeader(CommonConstants.FA_FROM);
 
-            // request basic information
-            int timestamp = requestWrapper.getIntHeader("timestamp");
-            String url = requestWrapper.getRequestURI();
-            if (StrUtil.isNotEmpty(requestWrapper.getQueryString())) {
-                url += "?" + requestWrapper.getQueryString();
-            }
-            String urlFrom = requestWrapper.getHeader(CommonConstants.FA_FROM);
-            if (faSetting.getSafety().isIntact()) {
-                String sigSecret = faSetting.getSafety().getSecret();
-                if ("web".equalsIgnoreCase(urlFrom)) {
-                    // 这里还可以根据签名做请求重放验证
-                    // url验证
-                    {
-                        String urlSig = SecureUtil.md5(url + "@@" + timestamp + "@@" + sigSecret);
-                        String clientUrlSig = requestWrapper.getHeader("us");
-                        if (!urlSig.equalsIgnoreCase(clientUrlSig)) {
-                            throw new BuzzException("请求不完整，请确认");
-                        }
-                    }
+        // 交给下一个过滤器或servlet处理
+        filterChain.doFilter(requestWrapper, responseWrapper);
 
-                    // body验证
-                    {
-                        String body = requestWrapper.getBody();
-                        if (StrUtil.isEmpty(body)) {
-                            body = "{}";
-                        }
-                        String bodySig = SecureUtil.md5(body + "@@" + timestamp + "@@" + sigSecret);
-                        String clientBodySig = requestWrapper.getHeader("bs");
-                        if (!bodySig.equalsIgnoreCase(clientBodySig)) {
-                            throw new BuzzException("请求体不完整，请确认");
-                        }
-                    }
-                }
-            }
+        byte[] content = responseWrapper.getContent();
 
-            if (jobLogReadRequest) {
-                // 完成签名校验后直接输出，下载不经过响应正文缓存，也不创建 API 日志。
-                filterChain.doFilter(requestWrapper, response);
-                return;
-            }
+        //注意 此处是servletResponse 不是responseWrapper,写responseWrapper的话 依旧响应不了
+        ServletOutputStream outputStream = servletResponse.getOutputStream();
+        outputStream.write(content);
+        outputStream.flush();
 
-            // 交给下一个过滤器或servlet处理
-            filterChain.doFilter(requestWrapper, responseWrapper);
+        if (Boolean.TRUE.equals(request.getAttribute("FaNoLog"))) return;
+        boolean detail = "all".equalsIgnoreCase(logSaveLevel) && ApiLogPrivacy.allowBody(request);
+        LogApi logApi = new LogApi();
 
-            byte[] content = responseWrapper.getContent();
-            //获取response的值
-            String responseData = IOUtils.toString(content, "UTF-8");
+        logApi.setBiz(StrUtil.toString(requestWrapper.getAttribute("FaLogBiz")));
+        logApi.setOpr(StrUtil.toString(requestWrapper.getAttribute("FaLogOpr")));
+        logApi.setOprRemark(BaseContextHandler.getLogOprRemark());
+        logApi.setCrud((LogCrudEnum) requestWrapper.getAttribute("FaLogCrud"));
 
-            //注意 此处是servletResponse 不是responseWrapper,写responseWrapper的话 依旧响应不了
-            ServletOutputStream outputStream = servletResponse.getOutputStream();
-            outputStream.write(content);
-            outputStream.flush();
+        logApi.setUrl(ApiLogPrivacy.route(request));
+        logApi.setMethod(requestWrapper.getMethod());
+        logApi.setAgent(requestWrapper.getHeader("User-Agent"));
 
-            if (filePreviewRequest || NO_LOG_APIS.contains(requestWrapper.getRequestURI())) {
-                return;
-            }
-
-            String faNoLog = responseWrapper.getHeader("FaNoLog");
-            if ("1".equals(faNoLog)) {
-                return;
-            }
-
-            String logNoRet = responseWrapper.getHeader("LogNoRet");
-            LogApi logApi = new LogApi();
-
-            logApi.setBiz(StrUtil.toString(requestWrapper.getAttribute("FaLogBiz")));
-            logApi.setOpr(StrUtil.toString(requestWrapper.getAttribute("FaLogOpr")));
-            logApi.setOprRemark(BaseContextHandler.getLogOprRemark());
-            logApi.setCrud((LogCrudEnum) requestWrapper.getAttribute("FaLogCrud"));
-
-            logApi.setUrl(url);
-            logApi.setMethod(requestWrapper.getMethod());
-            logApi.setAgent(requestWrapper.getHeader("User-Agent"));
-
-            // 解析agent字符串
-            UserAgent ua = UserAgentUtil.parse(logApi.getAgent());
+        // 解析agent字符串
+        UserAgent ua = UserAgentUtil.parse(logApi.getAgent());
+        if (ua != null) {
             logApi.setOs(ua.getOs().toString());
             logApi.setBrowser(ua.getBrowser().toString());
             logApi.setVersion(ua.getVersion());
-            logApi.setMobile(ua.isMobile() ? true : false);
-
-            // 自定义Header信息
-            logApi.setFaFrom(urlFrom);
-            try {
-                if (StrUtil.isNotEmpty(requestWrapper.getHeader(CommonConstants.FA_VERSION_CODE))) {
-                    logApi.setVersionCode(Long.parseLong(requestWrapper.getHeader(CommonConstants.FA_VERSION_CODE)));
-                }
-            } catch (Exception e) {
-                log.error(e.getMessage(), e);
-            }
-            logApi.setVersionName(requestWrapper.getHeader(CommonConstants.FA_VERSION_NAME));
-
-            // 获取完整Header信息
-            try {
-                Map<String, String> headerMap = FaServletUtil.getHeaderMap(request);
-                headerMap.keySet().removeIf(RequestAgainFilter::isSensitiveLogHeader);
-                logApi.setHeaders(JSONUtil.parseObj(headerMap).toString());
-            } catch (Exception e) {
-                log.error(e.getMessage(), e);
-            }
-
-            logApi.setCrtHost(IpUtils.getRequestIp(requestWrapper));
-            logApi.setRequest(requestWrapper.getBody());
-            logApi.setReqSize(logApi.getRequest().length());
-
-            logApi.setRetStatus(responseWrapper.getStatus());
-            logApi.setResponse("1".equals(logNoRet) ? "" : responseData);
-
-            if ("simple".equalsIgnoreCase(logSaveLevel)) { // don't save log request and response content
-                logApi.setRequest("");
-                logApi.setResponse("");
-            }
-
-            logApi.setRetSize(content.length);
-
-            logApi.setDuration(System.currentTimeMillis() - startTime);
-
-            // 获取IP地址
-            IpAddr ipAddr = IpUtils.getIpAddrByApi(logApi.getCrtHost());
-            if (ipAddr != null) {
-                logApi.setPro(ipAddr.getPro());
-                logApi.setCity(ipAddr.getCity());
-                logApi.setAddr(ipAddr.getAddr());
-            }
-
-            // 取备注
-            logApi.setRemark(BaseContextHandler.getLogRemark());
-
-            try {
-                logApiBiz.save(logApi);
-            } catch (Exception e) {
-                // 日志基础设施故障不得影响已完成的业务请求。
-                log.error("保存请求日志失败", e);
-            }
-        } finally {
-            BaseContextHandler.remove(); // 销毁上下文中记录的登录用户信息
+            logApi.setMobile(ua.isMobile());
         }
-    }
 
-    private static boolean isSensitiveLogHeader(String headerName) {
-        return headerName != null && SENSITIVE_LOG_HEADERS.contains(headerName.toLowerCase(Locale.ROOT));
+        // 自定义Header信息
+        logApi.setFaFrom(urlFrom);
+        try {
+            if (StrUtil.isNotEmpty(requestWrapper.getHeader(CommonConstants.FA_VERSION_CODE))) {
+                logApi.setVersionCode(Long.parseLong(requestWrapper.getHeader(CommonConstants.FA_VERSION_CODE)));
+            }
+        } catch (Exception e) {
+            log.error(e.getMessage(), e);
+        }
+        logApi.setVersionName(requestWrapper.getHeader(CommonConstants.FA_VERSION_NAME));
+
+        logApi.setHeaders(ApiLogPrivacy.headers(request));
+        logApi.setCrtHost(BaseContextHandler.getIp());
+        String body = requestWrapper.getBody();
+        logApi.setReqSize(body.getBytes(StandardCharsets.UTF_8).length);
+        logApi.setRequest(detail ? ApiLogPrivacy.json(body) : "");
+        logApi.setRetStatus(responseWrapper.getStatus());
+        logApi.setResponse(detail && !Boolean.TRUE.equals(request.getAttribute("LogNoRet"))
+                ? ApiLogPrivacy.json(new String(content, StandardCharsets.UTF_8)) : "");
+        logApi.setRetSize(content.length);
+
+        logApi.setDuration(System.currentTimeMillis() - startTime);
+
+        // 获取IP地址
+        IpAddr ipAddr = IpUtils.getIpAddrByApi(logApi.getCrtHost());
+        if (ipAddr != null) {
+            logApi.setPro(ipAddr.getPro());
+            logApi.setCity(ipAddr.getCity());
+            logApi.setAddr(ipAddr.getAddr());
+        }
+
+        // 取备注
+        logApi.setRemark(BaseContextHandler.getLogRemark());
+
+        try {
+            logApiBiz.save(logApi);
+        } catch (Exception e) {
+            // 日志基础设施故障不得影响已完成的业务请求。
+            log.error("保存请求日志失败", e);
+        }
     }
 
     static String getRequestPath(HttpServletRequest request) {

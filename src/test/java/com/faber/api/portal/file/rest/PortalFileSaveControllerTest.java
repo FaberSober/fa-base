@@ -55,7 +55,7 @@ class PortalFileSaveControllerTest {
         user.setId("portal-user");
         user.setStatus(true);
         user.setAdminEnabled(false);
-        when(users.getById(user.getId())).thenReturn(user);
+        when(users.getAuthUser(user.getId())).thenReturn(user);
         UserAuthRestInterceptor auth = new UserAuthRestInterceptor();
         ReflectionTestUtils.setField(auth, "userBiz", users);
         ReflectionTestUtils.setField(auth, "userTokenBiz", mock(UserTokenBiz.class));

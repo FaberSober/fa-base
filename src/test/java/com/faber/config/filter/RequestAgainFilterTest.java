@@ -29,14 +29,14 @@ class RequestAgainFilterTest {
             MockHttpServletRequest request = new MockHttpServletRequest(route[0], "/fa-admin" + route[1]);
             request.setContextPath("/fa-admin");
             MockHttpServletResponse response = new MockHttpServletResponse();
-            filter.doFilter(request, response, (req, res) -> {
+            new RequestContextFilter().doFilter(request, response, (outer, output) -> filter.doFilter(outer, output, (req, res) -> {
                 assertFalse(res instanceof BodyHttpServletResponseWrapper);
                 BaseContextHandler.useAdmin();
                 ((jakarta.servlet.http.HttpServletResponse) res).setStatus(404);
                 res.getOutputStream().write("日志已清理".getBytes(StandardCharsets.UTF_8));
-            });
+            }));
             assertEquals(404, response.getStatus());
-            assertEquals("1", response.getHeader("FaNoLog"));
+            assertEquals(null, response.getHeader("FaNoLog"));
             assertEquals("private, no-store", response.getHeader("Cache-Control"));
             assertEquals("日志已清理", response.getContentAsString(StandardCharsets.UTF_8));
             assertEquals(null, BaseContextHandler.getUserId());
@@ -50,13 +50,15 @@ class RequestAgainFilterTest {
     @Test
     void skippingJobLogPersistenceStillValidatesRequestSignature() {
         RequestAgainFilter filter = jobLogFilter();
-        filter.faSetting.getSafety().setIntact(true);
-        filter.faSetting.getSafety().setSecret("test-secret");
+        FaSetting settings = new FaSetting();
+        settings.setSafety(new FaSetting.Safety());
+        settings.getSafety().setIntact(true);
+        settings.getSafety().setSecret("test-secret");
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/base/admin/jobLog/read/1");
         request.addHeader("timestamp", "100");
         // 使用框架实际的来源头，保证命中完整性检查。
         request.addHeader(com.faber.core.constant.CommonConstants.FA_FROM, "web");
-        assertThrows(BuzzException.class, () -> filter.doFilter(request, new MockHttpServletResponse(),
+        assertThrows(BuzzException.class, () -> new RequestIntegrityFilter(settings).doFilter(request, new MockHttpServletResponse(),
                 (req, res) -> { throw new AssertionError("签名失败不应调用业务接口"); }));
         verifyNoInteractions(filter.logApiBiz);
     }
@@ -66,8 +68,6 @@ class RequestAgainFilterTest {
         filter.configSysBiz = mock(ConfigSysBiz.class);
         when(filter.configSysBiz.getConfig()).thenReturn(new FaConfig());
         filter.logApiBiz = mock(LogApiBiz.class);
-        filter.faSetting = new FaSetting();
-        filter.faSetting.setSafety(new FaSetting.Safety());
         return filter;
     }
 
@@ -96,8 +96,6 @@ class RequestAgainFilterTest {
         filter.configSysBiz = mock(ConfigSysBiz.class);
         when(filter.configSysBiz.getConfig()).thenReturn(new FaConfig());
         filter.logApiBiz = mock(LogApiBiz.class);
-        filter.faSetting = new FaSetting();
-        filter.faSetting.setSafety(new FaSetting.Safety());
         for (String path : new String[]{"/api/portal/fileSave/createPreviewTicket", "/api/base/admin/fileSave/createPreviewTicket",
                 "/api/base/admin/fileSave/exchangePreviewTicket", "/api/base/admin/fileSave/getPreviewFile/test-session",
                 "/api/base/admin/fileSave/getPreviewDownload/test-session", "/api/base/admin/fileSave/getPreviewThumbnail/test-session"}) {

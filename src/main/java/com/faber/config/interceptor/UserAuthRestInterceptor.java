@@ -183,11 +183,4 @@ public class UserAuthRestInterceptor extends AbstractInterceptor {
     static boolean requiresAdminAccess(String requestUri) {
         return !(requestUri.equals("/api/portal") || requestUri.startsWith("/api/portal/"));
     }
-
-    @Override
-    public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) throws Exception {
-//        BaseContextHandler.remove(); // 放到Filter中去执行
-        super.afterCompletion(request, response, handler, ex);
-    }
-
 }

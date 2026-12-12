@@ -45,7 +45,6 @@ public class JobLogController extends BaseController<JobLogBiz, JobLog, Integer>
     }
 
     private void noLog(HttpServletResponse response) {
-        response.setHeader("FaNoLog", "1");
         response.setHeader("Cache-Control", "private, no-store");
     }
 }
