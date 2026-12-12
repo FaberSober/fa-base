@@ -107,7 +107,7 @@ class PrivateFileAuthTest {
     @Test
     void validLoginReusesUserTenantAndDeviceChecks() throws Exception {
         User user = activeUser();
-        when(users.getById("user-1")).thenReturn(user);
+        when(users.getAuthUser("user-1")).thenReturn(user);
         MockHttpServletRequest request = request("getFile");
         MockHttpServletResponse response = new MockHttpServletResponse();
         try (MockedStatic<StpUtil> stp = mockStatic(StpUtil.class)) {
@@ -132,7 +132,7 @@ class PrivateFileAuthTest {
     void frozenAccountAndDisabledAdminAccessCannotReadPrivateFiles() throws Exception {
         User user = activeUser();
         user.setStatus(false);
-        when(users.getById("user-1")).thenReturn(user);
+        when(users.getAuthUser("user-1")).thenReturn(user);
         try (MockedStatic<StpUtil> stp = mockStatic(StpUtil.class)) {
             stp.when(StpUtil::getTokenValue).thenReturn("test-token");
             stp.when(StpUtil::getLoginIdAsString).thenReturn("user-1");

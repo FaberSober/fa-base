@@ -29,7 +29,10 @@ class UserAuthenticationPersistenceTest {
         var source = new JdbcDataSource();
         source.setURL("jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1");
         jdbc = new JdbcTemplate(source);
-        jdbc.execute("create table base_user (id varchar primary key, deleted boolean default false, last_online_time timestamp)");
+        jdbc.execute("""
+                create table base_user (id varchar primary key, deleted boolean default false,
+                    username varchar, name varchar, status boolean, admin_enabled boolean, last_online_time timestamp)
+                """);
         jdbc.update("insert into base_user(id) values ('a'), ('b')");
         var factory = new MybatisSqlSessionFactoryBean();
         factory.setDataSource(source);
@@ -49,6 +52,24 @@ class UserAuthenticationPersistenceTest {
 
     private Timestamp lastOnline(String id) {
         return jdbc.queryForObject("select last_online_time from base_user where id = ?", Timestamp.class, id);
+    }
+
+    @Test
+    void readsCurrentAccessFlagsAndExcludesDeletedUsers() {
+        jdbc.update("update base_user set username='alice', name='A', status=true, admin_enabled=true where id='a'");
+        User user = users.getAuthUser("a");
+        assertEquals("alice", user.getUsername());
+        assertEquals("A", user.getName());
+        assertTrue(user.getAdminEnabled());
+        users.setUserLogin(user);
+        jdbc.update("update base_user set admin_enabled=false where id='a'");
+        User revoked = users.getAuthUser("a");
+        assertFalse(revoked.getAdminEnabled());
+        assertNotNull(revoked.getLastOnlineTime());
+        jdbc.update("update base_user set status=false where id='a'");
+        assertFalse(users.getAuthUser("a").getStatus());
+        jdbc.update("update base_user set deleted=true where id='a'");
+        assertNull(users.getAuthUser("a"));
     }
 
     @Test

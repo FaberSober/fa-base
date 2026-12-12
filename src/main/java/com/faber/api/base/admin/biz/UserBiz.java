@@ -781,6 +781,14 @@ public class UserBiz extends BaseBiz<UserMapper, User> {
         entity.setRoleNames(roleNames);
     }
 
+    public User getAuthUser(String userId) {
+        return lambdaQuery()
+                .select(User::getId, User::getUsername, User::getName, User::getStatus,
+                        User::getAdminEnabled, User::getLastOnlineTime)
+                .eq(User::getId, userId)
+                .one();
+    }
+
 //    @Cached(name = "user:", key = "#id")
     @Override
     public User getById(Serializable id) {

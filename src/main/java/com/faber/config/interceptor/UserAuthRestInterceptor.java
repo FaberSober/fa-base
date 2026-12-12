@@ -83,7 +83,7 @@ public class UserAuthRestInterceptor extends AbstractInterceptor {
         // 配置该注解，说明在上下文中注入当前操作用户为admin
         AdminOpr adminOpr = getMethodAnno(handler, AdminOpr.class);
         if (adminOpr != null) {
-            User user = userBiz.getById(CommonConstants.SUPER_ADMIN_ID);
+            User user = userBiz.getAuthUser(CommonConstants.SUPER_ADMIN_ID);
             userBiz.setUserLogin(user);
             return super.preHandle(request, response, handler);
         }
@@ -135,7 +135,7 @@ public class UserAuthRestInterceptor extends AbstractInterceptor {
         }
 
         // 用户登录状态设置
-        User user = userBiz.getById(userId);
+        User user = userBiz.getAuthUser(userId);
         // token 解析成功但账户已不存在或被冻结，本质仍是登录态失效，统一抛 UserTokenException(401) 触发前端跳转登录页
         if (user == null || !Boolean.TRUE.equals(user.getStatus())) {
             throw new UserTokenException("账户不存在或被冻结，请重新登录");

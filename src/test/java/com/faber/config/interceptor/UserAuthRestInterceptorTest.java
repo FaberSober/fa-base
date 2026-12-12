@@ -36,7 +36,7 @@ class UserAuthRestInterceptorTest {
         UserBiz userBiz = mock(UserBiz.class);
         User admin = new User();
         admin.setId("1");
-        when(userBiz.getById("1")).thenReturn(admin);
+        when(userBiz.getAuthUser("1")).thenReturn(admin);
         UserAuthRestInterceptor interceptor = new UserAuthRestInterceptor();
         ReflectionTestUtils.setField(interceptor, "userBiz", userBiz);
         HandlerMethod handler = new HandlerMethod(new AdminController(), "save");
@@ -44,7 +44,7 @@ class UserAuthRestInterceptorTest {
         assertTrue(interceptor.preHandle(
                 new MockHttpServletRequest(), new MockHttpServletResponse(), handler
         ));
-        verify(userBiz).getById("1");
+        verify(userBiz).getAuthUser("1");
         verify(userBiz).setUserLogin(admin);
     }
 
