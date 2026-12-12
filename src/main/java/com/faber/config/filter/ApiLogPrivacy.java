@@ -41,7 +41,7 @@ final class ApiLogPrivacy {
     }
 
     static String json(String body) {
-        if (body == null || body.isBlank() || body.length() > 16384) return "";
+        if (body == null || body.isBlank()) return "";
         try {
             JsonNode data = JSON.readTree(body);
             if (!data.isContainerNode()) return "";

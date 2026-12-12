@@ -15,6 +15,8 @@ import com.faber.core.utils.IpUtils;
 import com.faber.core.vo.utils.IpAddr;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.web.util.ContentCachingRequestWrapper;
 import java.nio.charset.StandardCharsets;
 import org.springframework.util.AntPathMatcher;
 
@@ -42,6 +44,11 @@ public class RequestAgainFilter implements Filter {
     public static void addSkipUrl(String url) {
         SKIP_URLS.add(url);
     }
+
+    private static final String TRUNCATED = "[正文超限，已截断]";
+
+    @Value("${fa.log.body-limit-bytes:16384}")
+    int bodyLimit = 16384;
 
     @Resource LogApiBiz logApiBiz;
     @Resource ConfigSysBiz configSysBiz;
@@ -80,33 +87,50 @@ public class RequestAgainFilter implements Filter {
             return;
         }
 
-        BodyHttpServletRequestWrapper requestWrapper = request instanceof BodyHttpServletRequestWrapper wrapped
-                ? wrapped : new BodyHttpServletRequestWrapper(request);
-        BodyHttpServletResponseWrapper responseWrapper = new BodyHttpServletResponseWrapper(response);
-        String urlFrom = request.getHeader(CommonConstants.FA_FROM);
+        boolean captureDetail = bodyLimit > 0 && "all".equalsIgnoreCase(logSaveLevel);
+        HttpServletRequest input = request;
+        if (captureDetail && !(request instanceof BodyHttpServletRequestWrapper) && isJson(request.getContentType())) {
+            input = new ContentCachingRequestWrapper(request, bodyLimit) {
+                @Override
+                public String getCharacterEncoding() {
+                    // Spring 缓存包装器缺省使用 ISO-8859-1，JSON 未声明编码时应按 UTF-8 读取。
+                    String encoding = request.getCharacterEncoding();
+                    return encoding == null ? StandardCharsets.UTF_8.name() : encoding;
+                }
 
-        // 交给下一个过滤器或servlet处理
-        filterChain.doFilter(requestWrapper, responseWrapper);
+                @Override
+                public ServletInputStream getInputStream() throws IOException {
+                    if (Boolean.TRUE.equals(request.getAttribute("FaNoLog")) || !ApiLogPrivacy.allowBody(request)) {
+                        return request.getInputStream();
+                    }
+                    return super.getInputStream();
+                }
 
-        byte[] content = responseWrapper.getContent();
-
-        //注意 此处是servletResponse 不是responseWrapper,写responseWrapper的话 依旧响应不了
-        ServletOutputStream outputStream = servletResponse.getOutputStream();
-        outputStream.write(content);
-        outputStream.flush();
-
+                @Override
+                protected void handleContentOverflow(int limit) {
+                    request.setAttribute("FaRequestTruncated", true);
+                }
+            };
+        }
+        BodyHttpServletResponseWrapper output = new BodyHttpServletResponseWrapper(response, bodyLimit,
+                () -> captureDetail && allowResponse(request, response));
+        filterChain.doFilter(input, output);
+        // 异步输出交给容器继续写入，不能在初次调度结束时读取未完成的正文。
+        if (request.isAsyncStarted()) return;
+        output.finishWriter();
         if (Boolean.TRUE.equals(request.getAttribute("FaNoLog"))) return;
-        boolean detail = "all".equalsIgnoreCase(logSaveLevel) && ApiLogPrivacy.allowBody(request);
+
+        boolean detail = captureDetail && ApiLogPrivacy.allowBody(request);
         LogApi logApi = new LogApi();
 
-        logApi.setBiz(StrUtil.toString(requestWrapper.getAttribute("FaLogBiz")));
-        logApi.setOpr(StrUtil.toString(requestWrapper.getAttribute("FaLogOpr")));
+        logApi.setBiz(StrUtil.toString(request.getAttribute("FaLogBiz")));
+        logApi.setOpr(StrUtil.toString(request.getAttribute("FaLogOpr")));
         logApi.setOprRemark(BaseContextHandler.getLogOprRemark());
-        logApi.setCrud((LogCrudEnum) requestWrapper.getAttribute("FaLogCrud"));
+        logApi.setCrud((LogCrudEnum) request.getAttribute("FaLogCrud"));
 
         logApi.setUrl(ApiLogPrivacy.route(request));
-        logApi.setMethod(requestWrapper.getMethod());
-        logApi.setAgent(requestWrapper.getHeader("User-Agent"));
+        logApi.setMethod(request.getMethod());
+        logApi.setAgent(request.getHeader("User-Agent"));
 
         // 解析agent字符串
         UserAgent ua = UserAgentUtil.parse(logApi.getAgent());
@@ -118,25 +142,26 @@ public class RequestAgainFilter implements Filter {
         }
 
         // 自定义Header信息
-        logApi.setFaFrom(urlFrom);
+        logApi.setFaFrom(request.getHeader(CommonConstants.FA_FROM));
         try {
-            if (StrUtil.isNotEmpty(requestWrapper.getHeader(CommonConstants.FA_VERSION_CODE))) {
-                logApi.setVersionCode(Long.parseLong(requestWrapper.getHeader(CommonConstants.FA_VERSION_CODE)));
+            if (StrUtil.isNotEmpty(request.getHeader(CommonConstants.FA_VERSION_CODE))) {
+                logApi.setVersionCode(Long.parseLong(request.getHeader(CommonConstants.FA_VERSION_CODE)));
             }
         } catch (Exception e) {
             log.error(e.getMessage(), e);
         }
-        logApi.setVersionName(requestWrapper.getHeader(CommonConstants.FA_VERSION_NAME));
+        logApi.setVersionName(request.getHeader(CommonConstants.FA_VERSION_NAME));
 
         logApi.setHeaders(ApiLogPrivacy.headers(request));
         logApi.setCrtHost(BaseContextHandler.getIp());
-        String body = requestWrapper.getBody();
-        logApi.setReqSize(body.getBytes(StandardCharsets.UTF_8).length);
-        logApi.setRequest(detail ? ApiLogPrivacy.json(body) : "");
-        logApi.setRetStatus(responseWrapper.getStatus());
-        logApi.setResponse(detail && !Boolean.TRUE.equals(request.getAttribute("LogNoRet"))
-                ? ApiLogPrivacy.json(new String(content, StandardCharsets.UTF_8)) : "");
-        logApi.setRetSize(content.length);
+        long size = request.getContentLengthLong();
+        if (size < 0 && input instanceof BodyHttpServletRequestWrapper signed) size = signed.bodySize();
+        if (size < 0 && input instanceof ContentCachingRequestWrapper cached) size = cached.getContentAsByteArray().length;
+        logApi.setReqSize(logSize(size));
+        logApi.setRequest(detail ? requestBody(input) : "");
+        logApi.setRetStatus(response.getStatus());
+        logApi.setResponse(output.isTruncated() ? TRUNCATED : ApiLogPrivacy.json(output.capturedBody()));
+        logApi.setRetSize(logSize(output.size()));
 
         logApi.setDuration(System.currentTimeMillis() - startTime);
 
@@ -157,6 +182,35 @@ public class RequestAgainFilter implements Filter {
             // 日志基础设施故障不得影响已完成的业务请求。
             log.error("保存请求日志失败", e);
         }
+    }
+
+    private static int logSize(long size) {
+        return (int) Math.min(Integer.MAX_VALUE, Math.max(0, size));
+    }
+
+    private static boolean isJson(String type) {
+        if (type == null) return false;
+        String mime = type.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+        return mime.equals("application/json") || mime.endsWith("+json");
+    }
+
+    private static boolean allowResponse(HttpServletRequest request, HttpServletResponse response) {
+        return !Boolean.TRUE.equals(request.getAttribute("FaNoLog"))
+                && !Boolean.TRUE.equals(request.getAttribute("LogNoRet"))
+                && response.getHeader("Content-Disposition") == null
+                && isJson(response.getContentType()) && ApiLogPrivacy.allowBody(request);
+    }
+
+    private String requestBody(HttpServletRequest input) {
+        if (!isJson(input.getContentType())) return "";
+        if (input instanceof BodyHttpServletRequestWrapper signed) {
+            return signed.bodySize() > bodyLimit ? TRUNCATED : ApiLogPrivacy.json(signed.getBody());
+        }
+        if (input instanceof ContentCachingRequestWrapper cached) {
+            if (Boolean.TRUE.equals(input.getAttribute("FaRequestTruncated"))) return TRUNCATED;
+            return ApiLogPrivacy.json(cached.getContentAsString());
+        }
+        return "";
     }
 
     static String getRequestPath(HttpServletRequest request) {

@@ -22,6 +22,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.*;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -29,6 +30,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class RequestPipelineTest {
+    private int limit = 16384;
     private final FaConfig config = new FaConfig();
     private final LogApiBiz logs = mock(LogApiBiz.class);
 
@@ -41,6 +43,7 @@ class RequestPipelineTest {
         log.configSysBiz = mock(ConfigSysBiz.class);
         when(log.configSysBiz.getConfig()).thenReturn(config);
         log.logApiBiz = logs;
+        log.bodyLimit = limit;
         return MockMvcBuilders.standaloneSetup(new Endpoints())
                 .addFilters(new RequestContextFilter(), new RequestIntegrityFilter(settings), log)
                 .addInterceptors(new RequestMetadataInterceptor()).build();
@@ -48,7 +51,7 @@ class RequestPipelineTest {
 
     @RestController
     static class Endpoints {
-        @PostMapping({"/api/echo/{id}", "/api/base/admin/auth/login", "/api/base/admin/logApi/page"})
+        @PostMapping(value = {"/api/echo/{id}", "/api/base/admin/auth/login", "/api/base/admin/logApi/page"}, produces = "application/json;charset=UTF-8")
         String echo(@RequestBody String body) { return body; }
 
         @FaNoLog
@@ -68,7 +71,7 @@ class RequestPipelineTest {
         for (String level : new String[]{"no", "simple", "all"}) {
             config.setLogSaveLevel(level);
             var signed = post(path).header(CommonConstants.FA_FROM, "web").header("timestamp", "10")
-                    .header("us", SecureUtil.md5(path + "@@10@@test")).content(body);
+                    .header("us", SecureUtil.md5(path + "@@10@@test")).contentType("application/json").content(body);
             assertThrows(BuzzException.class, () -> mvc.perform(signed));
             signed.header("bs", SecureUtil.md5(body + "@@10@@test"));
             mvc.perform(signed).andExpect(status().isOk()).andExpect(content().string(body));
@@ -83,12 +86,12 @@ class RequestPipelineTest {
     void protectsLogFieldsWithoutChangingResponse() throws Exception {
         MockMvc mvc = mvc(false);
         String body = "{\"rows\":[{\"access_token\":\"private\",\"password\":\"private\",\"id\":1}]}";
-        mvc.perform(post("/api/echo/private?key=private").header("Authorization", "private").content(body))
+        mvc.perform(post("/api/echo/private?key=private").header("Authorization", "private").contentType("application/json").content(body))
                 .andExpect(content().string(body));
-        mvc.perform(post("/api/base/admin/auth/login").content(body)).andExpect(content().string(body));
+        mvc.perform(post("/api/base/admin/auth/login").contentType("application/json").content(body)).andExpect(content().string(body));
         mvc.perform(post("/api/hidden")).andExpect(header().doesNotExist("LogNoRet"));
         mvc.perform(post("/api/ignore")).andExpect(header().doesNotExist("FaNoLog"));
-        mvc.perform(post("/api/base/admin/logApi/page").content(body)).andExpect(content().string(body));
+        mvc.perform(post("/api/base/admin/logApi/page").contentType("application/json").content(body)).andExpect(content().string(body));
         var saved = ArgumentCaptor.forClass(LogApi.class);
         verify(logs, times(3)).save(saved.capture());
         LogApi echo = saved.getAllValues().get(0);
@@ -100,6 +103,35 @@ class RequestPipelineTest {
         assertEquals("", saved.getAllValues().get(1).getResponse());
         assertEquals("", saved.getValue().getResponse());
         assertEquals("", ApiLogPrivacy.json("{invalid"));
+    }
+
+    @Test
+    void limitsBothBodiesByBytesWithoutLoggingPartialJson() throws Exception {
+        String body = "{\"id\":\"中文\"}";
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        limit = bytes.length - 1;
+        mvc(false).perform(post("/api/echo/1").contentType("application/json;charset=UTF-8").content(bytes))
+                .andExpect(content().bytes(bytes));
+        var saved = ArgumentCaptor.forClass(LogApi.class);
+        verify(logs).save(saved.capture());
+        LogApi entry = saved.getValue();
+        assertEquals(limit + 1, entry.getReqSize());
+        assertEquals(limit + 1, entry.getRetSize());
+        assertEquals("[正文超限，已截断]", entry.getRequest());
+        assertEquals(entry.getRequest(), entry.getResponse());
+    }
+
+    @Test
+    void jsonWithoutCharsetUsesUtf8ForBothLogAndWire() throws Exception {
+        String body = "{\"id\":\"中文\"}";
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        limit = bytes.length;
+        mvc(false).perform(post("/api/echo/1").contentType("application/json").content(bytes))
+                .andExpect(content().bytes(bytes));
+        var saved = ArgumentCaptor.forClass(LogApi.class);
+        verify(logs).save(saved.capture());
+        assertEquals(body, saved.getValue().getRequest());
+        assertEquals(body, saved.getValue().getResponse());
     }
 
     @Test
