@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.faber.api.base.telemetry.mapper.StatApiDailyMapper">
+    <sql id="dateScope">
+        d.stat_date BETWEEN #{start} AND #{end}
+        <if test="tenantId != null">AND d.tenant_id = #{tenantId}</if>
+    </sql>
+
+    <sql id="userScope">
+        <include refid="dateScope"/>
+        <if test="userId != null">AND d.user_id = #{userId}</if>
+    </sql>
+
+    <sql id="totals">
+        SUM(d.total_count) AS total, SUM(d.fail_count) AS errors, SUM(d.total_duration) AS duration
+    </sql>
+
+    <select id="selectCoveredDates" resultType="java.time.LocalDate">
+        SELECT DISTINCT d.stat_date FROM base_stat_api_daily d WHERE <include refid="dateScope"/>
+    </select>
+
+    <select id="selectDays" resultType="com.faber.api.base.telemetry.vo.ApiActivityDay">
+        SELECT d.stat_date, <include refid="totals"/>,
+               COUNT(DISTINCT CASE WHEN d.user_id &lt;&gt; '~' THEN d.user_id END) AS active_users
+        FROM base_stat_api_daily d
+        WHERE <include refid="userScope"/>
+        GROUP BY d.stat_date ORDER BY d.stat_date
+    </select>
+
+    <select id="selectRanking" resultType="com.faber.api.base.telemetry.vo.ApiActivityRank">
+        SELECT d.user_id, MAX(u.name), <include refid="totals"/>
+        FROM base_stat_api_daily d LEFT JOIN base_user u ON u.id = d.user_id
+        WHERE <include refid="userScope"/> AND d.user_id &lt;&gt; '~'
+        GROUP BY d.user_id ORDER BY SUM(d.total_count) DESC, d.user_id
+    </select>
+
+    <delete id="deleteDay">
+        DELETE FROM base_stat_api_daily WHERE stat_date = #{day}
+        <if test="tenantId != null">AND tenant_id = #{tenantId}</if>
+    </delete>
+
+    <insert id="insertAggregates">
+        INSERT INTO base_stat_api_daily
+            (stat_date, tenant_id, user_id, total_count, success_count, fail_count, total_duration, max_duration)
+        SELECT #{day}, tenant_id,
+               COALESCE(crt_user, '~'), COUNT(*),
+               SUM(CASE WHEN ret_status NOT IN (200, 401) THEN 0 ELSE 1 END),
+               SUM(CASE WHEN ret_status NOT IN (200, 401) THEN 1 ELSE 0 END),
+               COALESCE(SUM(duration), 0), COALESCE(MAX(duration), 0)
+        FROM base_log_api
+        WHERE crt_time &gt;= #{start} AND crt_time &lt; #{end}
+        AND tenant_id IS NOT NULL
+        <if test="tenantId != null">AND tenant_id = #{tenantId}</if>
+        <!-- 归档开始后主表可能只剩部分明细，禁止以残余记录覆盖整日统计。 -->
+        AND NOT EXISTS (
+            SELECT 1 FROM base_log_archive WHERE log_type = 'API' AND archive_month = #{month}
+        )
+        GROUP BY tenant_id, crt_user
+    </insert>
+</mapper>

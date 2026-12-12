@@ -58,6 +58,9 @@ public class RbacUserRoleBiz extends BaseBiz<RbacUserRoleMapper, RbacUserRole> {
     private static final String PERMISSION_CACHE_NAME = "RbacUserRoleBiz.permission";
 
     @Autowired
+    private AuthPermissionQuery authPermissionQuery;
+
+    @Autowired
     private RbacRoleBiz rbacRoleBiz;
 
     @Autowired
@@ -368,23 +371,13 @@ public class RbacUserRoleBiz extends BaseBiz<RbacUserRoleMapper, RbacUserRole> {
      * @return
      */
     public boolean checkUserLinkUrl(String userId, String linkUrl) {
-        String cacheKey = permissionCacheKey("link", userId, linkUrl);
-        Map<Serializable, Object> cache = permissionCache();
-        if (cache.containsKey(cacheKey)) {
-            return (Boolean) cache.get(cacheKey);
-        }
-
+        if (StrUtil.isBlank(userId) || StrUtil.isBlank(linkUrl)) return false;
         String tenantId = null;
         if (isTenantEnabled() && !isSuperAdminUser(userId)) {
             tenantId = getCurrentTenantId();
-            if (StrUtil.isBlank(tenantId)) {
-                cache.put(cacheKey, false);
-                return false;
-            }
+            if (StrUtil.isBlank(tenantId)) return false;
         }
-        boolean granted = baseMapper.countByUserIdAndLinkUrl(userId, linkUrl, tenantId) > 0;
-        cache.put(cacheKey, granted);
-        return granted;
+        return authPermissionQuery.granted(userId, linkUrl, tenantId);
     }
 
     public TableRet<RbacUserRoleRetVo> pageVo(BasePageQuery<RbacUserRoleQueryVo> query) {

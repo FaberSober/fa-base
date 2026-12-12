@@ -1,5 +1,6 @@
 package com.faber.api.base.admin.biz;
 
+import com.faber.core.context.TenantContext;
 import com.faber.api.base.admin.entity.LogApi;
 import com.faber.api.base.admin.entity.LogArchive;
 import com.faber.api.base.admin.enums.LogArchiveStatusEnum;
@@ -58,6 +59,9 @@ public class LogApiBiz extends BaseBiz<LogApiMapper, LogApi> {
         }
         List<String> targetTables = resolveQueryTables(query);
         QueryWrapper<LogApi> wrapper = parseQuery(query);
+        if (isTenantEnabled() && !TenantContext.isSuperAdminWithoutTenant()) {
+            wrapper.eq("tenant_id", TenantContext.requireTenantId());
+        }
         if (query.getSorterInfo().isEmpty()) {
             wrapper.orderByDesc("crt_time");
         }

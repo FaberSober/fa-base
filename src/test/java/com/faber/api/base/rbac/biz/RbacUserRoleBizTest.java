@@ -49,7 +49,7 @@ class RbacUserRoleBizTest {
     }
 
     @Test
-    void permissionCacheSeparatesTenants() {
+    void permissionCheckSwitchesTenants() {
         RbacUserRoleMapper mapper = mock(RbacUserRoleMapper.class);
         RbacUserRoleBiz biz = createBiz(mapper, true);
         BaseContextHandler.setUserId("user-1");
@@ -57,7 +57,6 @@ class RbacUserRoleBizTest {
         when(mapper.countByUserIdAndLinkUrl("user-1", "/demo", "tenant-1")).thenReturn(1);
         when(mapper.countByUserIdAndLinkUrl("user-1", "/demo", "tenant-2")).thenReturn(0);
 
-        assertTrue(biz.checkUserLinkUrl("user-1", "/demo"));
         assertTrue(biz.checkUserLinkUrl("user-1", "/demo"));
 
         TenantContext.setTenantId("tenant-2");
@@ -178,6 +177,7 @@ class RbacUserRoleBizTest {
     private RbacUserRoleBiz createBiz(RbacUserRoleMapper mapper, boolean tenantEnabled) {
         RbacUserRoleBiz biz = new RbacUserRoleBiz();
         ReflectionTestUtils.setField(biz, "baseMapper", mapper);
+        ReflectionTestUtils.setField(biz, "authPermissionQuery", new AuthPermissionQuery(mapper));
 
         FaSetting faSetting = new FaSetting();
         FaSetting.Tenant tenant = new FaSetting.Tenant();

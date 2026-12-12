@@ -25,6 +25,8 @@ public class LogApi extends BaseCrtEntity {
     @TableId(type = IdType.AUTO)
     private Long id;
 
+    private String tenantId;
+
     @SqlSearch
     @ExcelProperty("模块")
     private String biz;

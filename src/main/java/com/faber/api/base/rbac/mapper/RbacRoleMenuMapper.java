@@ -11,7 +11,7 @@ import com.faber.api.base.rbac.entity.RbacRoleMenu;
  * @email faberxu@gmail.com
  * @date 2022-09-19 11:40:40
  */
-@FaCacheSource(name = "menu:navigation", tenant = false, allEntries = true)
+@FaCacheSource(name = RbacMenuMapper.PERMISSION_CACHE, tenant = false, allEntries = true, coordinated = true)
 public interface RbacRoleMenuMapper extends FaBaseMapper<RbacRoleMenu> {
 	
 }

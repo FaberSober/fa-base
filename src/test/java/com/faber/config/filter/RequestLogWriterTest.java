@@ -37,6 +37,14 @@ class RequestLogWriterTest {
     }
 
     @Test
+    void newLogWithoutTenantIsDistinctFromLegacyLogs() {
+        BaseContextHandler.remove();
+        LogApi entry = new LogApi();
+        writer.submit(entry);
+        assertEquals("~", entry.getTenantId());
+    }
+
+    @Test
     void queuedTaskUsesOriginalTenantAndRestoresWorkerAfterFailure() throws Exception {
         CountDownLatch release = new CountDownLatch(1);
         pool.execute(() -> {
@@ -65,6 +73,7 @@ class RequestLogWriterTest {
         release.countDown();
         writer.shutdown();
         assertEquals("original/user/姓名/null", observed.get());
+        assertEquals("original", entry.getTenantId());
         assertNotNull(entry.getBrowser());
         assertEquals("changed", BaseContextHandler.getTenantId());
         assertEquals("worker/worker-token", pool.getThreadPoolExecutor().submit(() ->

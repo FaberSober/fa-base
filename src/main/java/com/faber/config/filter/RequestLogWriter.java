@@ -38,6 +38,8 @@ public class RequestLogWriter {
 
     public void submit(LogApi entry) {
         String tenantId = BaseContextHandler.getTenantId();
+        // NULL 留给升级前的历史日志，~ 表示采集时无租户。
+        entry.setTenantId(tenantId == null || tenantId.isBlank() ? "~" : tenantId);
         long callerId = Thread.currentThread().getId();
         synchronized (this) {
             if (closed) {

@@ -69,8 +69,8 @@ public class RbacMenuBiz extends BaseTreeBiz<RbacMenuMapper, RbacMenu> {
     @Lazy
     @Resource TenantPermissionBiz tenantPermissionBiz;
 
-    @FaCacheable(name = "menu:navigation", key = "#scope.name()", condition = "#scope != null",
-            tenant = false, expire = 300)
+    @FaCacheable(name = RbacMenuMapper.PERMISSION_CACHE, key = "#scope.name()", condition = "#scope != null",
+            tenant = false, expire = 300, coordinated = true)
     public List<RbacMenu> listNavigationMenus(RbacMenuScopeEnum scope) {
         return lambdaQuery()
                 .eq(RbacMenu::getStatus, true)
