@@ -3,6 +3,26 @@
 
 <mapper namespace="com.faber.api.base.tn.mapper.TenantMapper">
 
+    <select id="selectAccess" resultType="com.faber.api.base.tn.mapper.TenantMapper$Access">
+        <bind name="enabled" value="true"/>
+        SELECT t.id, t.expire_time AS expireTime
+          FROM tn_tenant t
+        <if test="!superAdmin">
+          JOIN tn_tenant_user u ON u.tenant_id = t.id
+           AND u.deleted = ${logicNotDeleted}
+           AND u.status = #{enabled}
+           AND u.user_id = #{userId}
+        </if>
+         WHERE t.deleted = ${logicNotDeleted}
+           AND t.status = #{enabled}
+        <choose>
+            <when test="superAdmin">ORDER BY t.sort, t.id</when>
+            <otherwise>
+                ORDER BY CASE WHEN u.sort IS NULL OR u.sort = 0 THEN 2147483647 ELSE u.sort END, u.id
+            </otherwise>
+        </choose>
+    </select>
+
     <!-- 默认租户被逻辑删除后，启动初始化需要找回其唯一编码并恢复记录。 -->
     <select id="selectByCodeIgnoreLogic" databaseId="oracle" resultType="com.faber.api.base.tn.entity.Tenant">
         SELECT *

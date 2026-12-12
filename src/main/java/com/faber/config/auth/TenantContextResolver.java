@@ -1,7 +1,7 @@
 package com.faber.config.auth;
 
 import cn.hutool.core.util.StrUtil;
-import com.faber.api.base.tn.biz.TenantUserBiz;
+import com.faber.api.base.tn.biz.AuthTenantQuery;
 import com.faber.core.constant.CommonConstants;
 import com.faber.core.constant.FaSetting;
 import com.faber.core.context.TenantContext;
@@ -17,7 +17,7 @@ import org.springframework.stereotype.Component;
 public class TenantContextResolver {
 
     @Resource
-    private TenantUserBiz tenantUserBiz;
+    private AuthTenantQuery authTenantQuery;
 
     @Resource
     private FaSetting faSetting;
@@ -28,18 +28,20 @@ public class TenantContextResolver {
             return;
         }
 
-        String tenantId = request.getHeader(CommonConstants.FA_TN_TENANT_ID);
-        if (StrUtil.isNotBlank(tenantId)) {
-            if (!tenantUserBiz.hasUserTenant(userId, tenantId)) {
-                throw new UserTokenException("当前账户无权访问该租户");
-            }
-        } else {
-            tenantId = tenantUserBiz.getDefaultTenantId(userId);
+        if (StrUtil.isBlank(userId)) throw new UserTokenException("账户信息无效");
+        String requested = request.getHeader(CommonConstants.FA_TN_TENANT_ID);
+        boolean explicit = StrUtil.isNotBlank(requested);
+        var access = authTenantQuery.find(userId);
+        long now = System.currentTimeMillis();
+        for (var tenant : access) {
+            if (explicit && !requested.equals(tenant.id())) continue;
+            if (tenant.expireTime() != null && tenant.expireTime().getTime() <= now) continue;
+            TenantContext.setTenantId(tenant.id());
+            return;
         }
-
-        if (StrUtil.isBlank(tenantId) && !TenantContext.isSuperAdmin(userId)) {
+        if (explicit) throw new UserTokenException("当前账户无权访问该租户");
+        if (!TenantContext.isSuperAdmin(userId)) {
             throw new UserTokenException("当前账户未绑定可用租户");
         }
-        TenantContext.setTenantId(tenantId);
     }
 }
