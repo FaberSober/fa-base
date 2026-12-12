@@ -125,7 +125,7 @@ class PrivateFileAuthTest {
         ReflectionTestUtils.setField(deviceInterceptor, "userDeviceBiz", devices);
         assertThrows(UserDeviceInvalidException.class,
                 () -> deviceInterceptor.preHandle(request, response, handler("getFile")));
-        verify(devices).getByDeviceId("invalid-device");
+        verify(devices).getAuthDevice("invalid-device");
     }
 
     @Test

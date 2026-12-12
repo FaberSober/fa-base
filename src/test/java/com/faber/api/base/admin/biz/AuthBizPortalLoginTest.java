@@ -1,5 +1,6 @@
 package com.faber.api.base.admin.biz;
 
+import cn.dev33.satoken.stp.SaLoginModel;
 import cn.dev33.satoken.stp.SaTokenInfo;
 import cn.dev33.satoken.stp.StpUtil;
 import com.faber.api.base.admin.entity.LogLogin;
@@ -85,7 +86,7 @@ class AuthBizPortalLoginTest {
         request.addHeader(header, value);
         assertThrows(BuzzException.class, this::passwordLogin);
         verifyNoInteractions(auth.userDeviceBiz, auth.logLoginBiz);
-        stp.verify(() -> StpUtil.login(any(), anyString()), never());
+        assertNoLogin();
     }
 
     @Test
@@ -96,7 +97,7 @@ class AuthBizPortalLoginTest {
         when(auth.userDeviceBiz.trustClientOnPasswordLogin(any(), eq("MOBILE"), eq("mobile-id"),
                 isNull(), isNull(), anyString(), isNull(), eq("previous-trust")))
                 .thenAnswer(invocation -> {
-                    stp.verify(() -> StpUtil.login(any(), anyString()), never());
+                    assertNoLogin();
                     return "new-trust";
                 });
         assertEquals("new-trust", passwordLogin().deviceTrustToken());
@@ -106,7 +107,12 @@ class AuthBizPortalLoginTest {
                 isNull(), isNull(), anyString(), isNull(), eq("previous-trust")))
                 .thenThrow(new BuzzException("设备不受信任"));
         assertThrows(BuzzException.class, this::passwordLogin);
+        assertNoLogin();
+    }
+
+    private void assertNoLogin() {
         stp.verify(() -> StpUtil.login(any(), anyString()), never());
+        stp.verify(() -> StpUtil.login(any(), any(SaLoginModel.class)), never());
     }
 
     private AuthBiz.PortalLoginResult passwordLogin() {
@@ -117,6 +123,13 @@ class AuthBizPortalLoginTest {
         var log = ArgumentCaptor.forClass(LogLogin.class);
         verify(auth.logLoginBiz).save(log.capture());
         assertEquals(expected, log.getValue().getClientType());
+        if ("MOBILE".equals(expected)) {
+            var model = ArgumentCaptor.forClass(SaLoginModel.class);
+            stp.verify(() -> StpUtil.login(eq("portal-user"), model.capture()));
+            assertEquals("portal", model.getValue().getDevice());
+            assertFalse(model.getValue().getToken().isBlank());
+            return;
+        }
         stp.verify(() -> StpUtil.login("portal-user", "portal"));
     }
 }

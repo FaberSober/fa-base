@@ -53,4 +53,10 @@
         ORDER BY COALESCE(history.last_login_time, d.last_online_time) DESC, d.id DESC
     </select>
 
+    <update id="touchLastOnline">
+        UPDATE base_user_device SET last_online_time = #{now}
+        WHERE id = #{id} AND deleted = ${logicNotDeleted} AND client_type IS NULL
+          AND (last_online_time IS NULL OR last_online_time &lt;= #{cutoff})
+    </update>
+
 </mapper>

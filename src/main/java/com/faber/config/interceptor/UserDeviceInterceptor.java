@@ -3,7 +3,6 @@ package com.faber.config.interceptor;
 import cn.hutool.core.util.StrUtil;
 import com.faber.core.annotation.FaFileAccess;
 import com.faber.api.base.admin.biz.UserDeviceBiz;
-import com.faber.api.base.admin.entity.UserDevice;
 import com.faber.api.base.telemetry.enums.TelemetryClientTypeEnum;
 import com.faber.api.base.telemetry.service.TelemetryService;
 import com.faber.core.config.annotation.IgnoreUserDevice;
@@ -60,17 +59,17 @@ public class UserDeviceInterceptor extends AbstractInterceptor {
         }
 
         if (StrUtil.isNotEmpty(appDeviceId)) {
-            UserDevice userDevice = userDeviceBiz.getByDeviceId(appDeviceId);
+            var userDevice = userDeviceBiz.getAuthDevice(appDeviceId);
             if (userDevice == null) {
                 throw new UserDeviceInvalidException("设备未找到，请联系管理员！");
             }
 
-            if (userDevice.getEnable() == null || !userDevice.getEnable()) {
+            if (!Boolean.TRUE.equals(userDevice.enabled())) {
                 throw new UserDeviceInvalidException("设备未校验，请联系管理员！");
             }
 
             // update device last online time
-            userDeviceBiz.updateLastOnlineTime(userDevice.getId());
+            userDeviceBiz.updateLastOnlineTime(userDevice.id());
         }
 
         return super.preHandle(request, response, handler);

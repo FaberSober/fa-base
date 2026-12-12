@@ -12,6 +12,9 @@ import com.faber.core.constant.FaSetting;
 import com.faber.core.exception.BuzzException;
 import com.faber.core.exception.auth.UserTokenException;
 import com.faber.core.web.biz.BaseBiz;
+import lombok.extern.slf4j.Slf4j;
+import org.redisson.api.RedissonClient;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,8 +22,8 @@ import jakarta.annotation.Resource;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.util.Base64;
-import java.time.LocalDateTime;
 import java.util.HexFormat;
 import java.util.Date;
 import java.util.List;
@@ -34,6 +37,7 @@ import java.util.HashSet;
  * @email faberxu@gmail.com
  * @date 2024-01-11 14:52:44
  */
+@Slf4j
 @Service
 public class UserDeviceBiz extends BaseBiz<UserDeviceMapper,UserDevice> {
 
@@ -49,6 +53,18 @@ public class UserDeviceBiz extends BaseBiz<UserDeviceMapper,UserDevice> {
     @Resource
     UserBiz userBiz;
 
+    @Resource
+    private AuthDeviceQuery authDeviceQuery;
+
+    @Resource
+    private RedissonClient redisson;
+
+    @Value("${fa.online-user.touch-interval-seconds:30}")
+    private long touchIntervalSeconds;
+
+    @Value("${spring.data.redis.prefix}")
+    private String redisPrefix;
+
     @Override
     public void decorateOne(UserDevice i) {
         User user = userBiz.getByIdWithCache(i.getUserId());
@@ -59,16 +75,8 @@ public class UserDeviceBiz extends BaseBiz<UserDeviceMapper,UserDevice> {
 
     public void updateMine(UserDevice entity) {
         String currentUserId = getCurrentUserId();
-        long count = lambdaQuery()
-                .eq(UserDevice::getDeviceId, entity.getDeviceId())
-                .isNull(UserDevice::getClientType)
-                .count();
-
-        if (count > 1) {
-            throw new BuzzException("重复设备编码，请联系管理员");
-        }
-
-        if (count == 0) {
+        UserDevice entityDB = getByDeviceId(entity.getDeviceId());
+        if (entityDB == null) {
             long existingClientCount = lambdaQuery()
                     .eq(UserDevice::getDeviceId, entity.getDeviceId())
                     .count();
@@ -83,10 +91,6 @@ public class UserDeviceBiz extends BaseBiz<UserDeviceMapper,UserDevice> {
             return;
         }
 
-        UserDevice entityDB = lambdaQuery()
-                .eq(UserDevice::getDeviceId, entity.getDeviceId())
-                .isNull(UserDevice::getClientType)
-                .one();
         if (!currentUserId.equals(entityDB.getUserId())) {
             throw new BuzzException("设备已登记到其他用户，不允许转移归属");
         }
@@ -220,9 +224,9 @@ public class UserDeviceBiz extends BaseBiz<UserDeviceMapper,UserDevice> {
                 // An inconsistent request must not invalidate another device's legitimate token.
                 throw new UserTokenException("登录会话与当前设备不匹配，请重新登录");
             }
-            UserDevice boundDevice = findMobileClientDevice(String.valueOf(loginId), boundClientInstanceId);
+            var boundDevice = authDeviceQuery.mobile(String.valueOf(loginId), boundClientInstanceId);
             if (boundDevice == null) rejectMobileSession(token, "当前设备登记已失效，请重新登录");
-            if (boundDevice.getTrustRevokedAt() != null) {
+            if (boundDevice.revoked()) {
                 rejectMobileSession(token, "当前设备已被设置为不信任，请重新登录");
             }
             return;
@@ -457,31 +461,27 @@ public class UserDeviceBiz extends BaseBiz<UserDeviceMapper,UserDevice> {
     }
 
     public UserDevice getByDeviceId(String deviceId) {
-        long count = lambdaQuery()
+        var matches = lambdaQuery()
                 .eq(UserDevice::getDeviceId, deviceId)
                 .isNull(UserDevice::getClientType)
-                .count();
+                .list();
+        if (matches.size() > 1) throw new BuzzException("重复设备编码，请联系管理员");
+        return matches.isEmpty() ? null : matches.get(0);
+    }
 
-        if (count > 1) {
-            throw new BuzzException("重复设备编码，请联系管理员");
-        }
-
-        if (count == 0) {
-            return null;
-        }
-
-        UserDevice entityDB = lambdaQuery()
-                .eq(UserDevice::getDeviceId, deviceId)
-                .isNull(UserDevice::getClientType)
-                .one();
-        return entityDB;
+    public AuthDeviceQuery.Device getAuthDevice(String deviceId) {
+        return authDeviceQuery.legacy(deviceId);
     }
 
     public void updateLastOnlineTime(int id) {
-        lambdaUpdate()
-                .set(UserDevice::getLastOnlineTime, LocalDateTime.now())
-                .eq(UserDevice::getId, id)
-                .update();
+        Duration interval = Duration.ofSeconds(Math.max(1, touchIntervalSeconds));
+        Date now = new Date();
+        try {
+            if (!redisson.getBucket(redisPrefix + ":auth:device:online:" + id).setIfAbsent("1", interval)) return;
+        } catch (org.redisson.client.RedisException e) {
+            log.warn("设备在线时间节流不可用，使用数据库时间条件", e);
+        }
+        baseMapper.touchLastOnline(id, now, new Date(now.getTime() - interval.toMillis()));
     }
 
     /** 查询当前用户的移动端登录设备，不返回客户端实例 ID 或信任凭据。 */
