@@ -1,5 +1,6 @@
 package com.faber.api.base.admin.biz;
 
+import com.faber.core.config.redis.annotation.FaCacheable;
 import jakarta.annotation.Resource;
 
 import com.faber.api.base.admin.entity.Dict;
@@ -59,6 +60,7 @@ public class DictBiz extends BaseTreeBiz<DictMapper, Dict> implements DictServic
         return true;
     }
 
+    @FaCacheable(name = "dict", key = "'code:' + #code", condition = "#code != null", tenant = false, expire = 300)
     public Dict getByCode(String code) {
         return lambdaQuery().eq(Dict::getCode, code).one();
     }
@@ -76,14 +78,16 @@ public class DictBiz extends BaseTreeBiz<DictMapper, Dict> implements DictServic
     }
 
     @Override
+    @FaCacheable(name = "dict", key = "'options:' + #code", condition = "#code != null", tenant = false, expire = 300)
     public List<DictOption<Serializable>> getOptionsByCode(String code) {
         Dict dict = getByCode(code);
+        if (dict == null) return List.of();
 
         if (dict.getType() == DictTypeEnum.LINK_OPTIONS || dict.getType() == DictTypeEnum.LINK_TREE) {
             return dictDataBiz.getOptionsByDictId(dict.getId());
         }
 
-        if (dict == null || dict.getOptions() == null || dict.getOptions().length == 0) {
+        if (dict.getOptions() == null || dict.getOptions().length == 0) {
             return List.of();
         }
         List<DictOption<Serializable>> dictOptions = new ArrayList<>();

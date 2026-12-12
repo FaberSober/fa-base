@@ -37,6 +37,7 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -310,17 +311,18 @@ public class RbacUserRoleBiz extends BaseBiz<RbacUserRoleMapper, RbacUserRole> {
             return List.of();
         }
 
-        List<RbacMenu> availableMenus = rbacMenuBiz.lambdaQuery()
-                .eq(RbacMenu::getStatus, true)
-                .eq(RbacMenu::getScope, scope)
-                .orderByAsc(RbacMenu::getSort)
-                .orderByAsc(RbacMenu::getId)
-                .list();
+        List<RbacMenu> availableMenus = rbacMenuBiz.listNavigationMenus(scope);
         Map<Long, RbacMenu> menuById = availableMenus.stream()
                 .filter(menu -> menu.getId() != null)
-                .collect(Collectors.toMap(RbacMenu::getId, menu -> menu, (existing, ignored) -> existing));
+                .collect(Collectors.toMap(RbacMenu::getId, menu -> menu, (existing, ignored) -> existing,
+                        LinkedHashMap::new));
+        // 缓存只补充导航祖先，已授权菜单以本次查询结果为准。
+        for (RbacMenu menu : menus) {
+            if (menu != null && menu.getId() != null) menuById.put(menu.getId(), menu);
+        }
 
         Set<Long> treeMenuIds = new LinkedHashSet<>();
+        Set<Long> visitedParents = new LinkedHashSet<>();
         for (RbacMenu menu : menus) {
             if (menu == null || menu.getId() == null) {
                 continue;
@@ -336,12 +338,13 @@ public class RbacUserRoleBiz extends BaseBiz<RbacUserRoleMapper, RbacUserRole> {
                 if (parent == null) {
                     break;
                 }
+                if (!visitedParents.add(parentId)) break;
                 treeMenuIds.add(parent.getId());
                 parentId = parent.getParentId();
             }
         }
 
-        return availableMenus.stream()
+        return menuById.values().stream()
                 .filter(menu -> treeMenuIds.contains(menu.getId()))
                 .toList();
     }

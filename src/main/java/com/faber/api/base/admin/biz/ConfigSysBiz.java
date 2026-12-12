@@ -1,5 +1,6 @@
 package com.faber.api.base.admin.biz;
 
+import com.faber.core.config.redis.annotation.FaCacheable;
 import cn.hutool.core.bean.BeanUtil;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.faber.api.base.admin.entity.ConfigSys;
@@ -76,6 +77,7 @@ public class ConfigSysBiz extends BaseBiz<ConfigSysMapper, ConfigSys> {
      * 获取系统参数配置
      * @return
      */
+    @FaCacheable(name = "system:public", key = "'settings'", tenant = false, expire = 300)
     public SystemConfigPo getSystemConfig() {
         ConfigSys configSys = getOne();
 

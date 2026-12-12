@@ -1,5 +1,6 @@
 package com.faber.api.base.rbac.biz;
 
+import com.faber.core.config.redis.annotation.FaCacheable;
 import java.io.IOException;
 import java.io.Serializable;
 import java.util.ArrayList;
@@ -68,7 +69,17 @@ public class RbacMenuBiz extends BaseTreeBiz<RbacMenuMapper, RbacMenu> {
     @Lazy
     @Resource TenantPermissionBiz tenantPermissionBiz;
 
-//    @Cached(name="rbac:allMenuTree", key="new String('')", expire = 3600)
+    @FaCacheable(name = "menu:navigation", key = "#scope.name()", condition = "#scope != null",
+            tenant = false, expire = 300)
+    public List<RbacMenu> listNavigationMenus(RbacMenuScopeEnum scope) {
+        return lambdaQuery()
+                .eq(RbacMenu::getStatus, true)
+                .eq(RbacMenu::getScope, scope)
+                .orderByAsc(RbacMenu::getSort)
+                .orderByAsc(RbacMenu::getId)
+                .list();
+    }
+
     @Override
     public List<TreeNode<RbacMenu>> allTree() {
         return super.allTree();
