@@ -119,6 +119,9 @@ public class UserBiz extends BaseBiz<UserMapper, User> {
     @Autowired
     private RedissonClient redisson;
 
+    @Value("${fa.online-user.touch-interval-seconds:30}")
+    private long touchIntervalSeconds;
+
     @Value("${spring.data.redis.prefix}")
     private String redisPrefix;
 
@@ -1142,10 +1145,17 @@ public class UserBiz extends BaseBiz<UserMapper, User> {
         BaseContextHandler.setUserId(user.getId());
         BaseContextHandler.setLogin(true);
 
-        // 更新用户最后在线时间
+        Date now = new Date();
+        Date cutoff = new Date(now.getTime() - Math.max(1, touchIntervalSeconds) * 1000L);
+        if (user.getLastOnlineTime() != null && user.getLastOnlineTime().after(cutoff)) {
+            return;
+        }
+
+        // 同一用户的并发请求可能读到相同的旧时间，写入时再次检查。
         this.lambdaUpdate()
                 .eq(User::getId, user.getId())
-                .set(User::getLastOnlineTime, new Date())
+                .and(q -> q.isNull(User::getLastOnlineTime).or().le(User::getLastOnlineTime, cutoff))
+                .set(User::getLastOnlineTime, now)
                 .update();
     }
 
