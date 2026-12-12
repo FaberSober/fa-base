@@ -2,7 +2,6 @@ package com.faber.config.filter;
 
 import cn.hutool.crypto.SecureUtil;
 import com.faber.api.base.admin.biz.ConfigSysBiz;
-import com.faber.api.base.admin.biz.LogApiBiz;
 import com.faber.api.base.admin.entity.LogApi;
 import com.faber.config.interceptor.RequestMetadataInterceptor;
 import com.faber.core.annotation.FaNoLog;
@@ -32,7 +31,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class RequestPipelineTest {
     private int limit = 16384;
     private final FaConfig config = new FaConfig();
-    private final LogApiBiz logs = mock(LogApiBiz.class);
+    private final RequestLogWriter logs = mock(RequestLogWriter.class);
 
     private MockMvc mvc(boolean intact) {
         FaSetting settings = new FaSetting();
@@ -42,7 +41,7 @@ class RequestPipelineTest {
         RequestAgainFilter log = new RequestAgainFilter();
         log.configSysBiz = mock(ConfigSysBiz.class);
         when(log.configSysBiz.getConfig()).thenReturn(config);
-        log.logApiBiz = logs;
+        log.requestLogWriter = logs;
         log.bodyLimit = limit;
         return MockMvcBuilders.standaloneSetup(new Endpoints())
                 .addFilters(new RequestContextFilter(), new RequestIntegrityFilter(settings), log)
@@ -54,6 +53,15 @@ class RequestPipelineTest {
         @PostMapping(value = {"/api/echo/{id}", "/api/base/admin/auth/login", "/api/base/admin/logApi/page"}, produces = "application/json;charset=UTF-8")
         String echo(@RequestBody String body) { return body; }
 
+        @PostMapping("/api/audit")
+        String audit() {
+            BaseContextHandler.setLogin(true);
+            BaseContextHandler.setUserId("u1");
+            BaseContextHandler.setName("测试用户");
+            BaseContextHandler.setLogRemark("测试备注");
+            return "ok";
+        }
+
         @FaNoLog
         @PostMapping("/api/ignore")
         String ignore() { return "ok"; }
@@ -61,6 +69,22 @@ class RequestPipelineTest {
         @LogNoRet
         @PostMapping("/api/hidden")
         String hidden() { return "{\"value\":1}"; }
+    }
+
+    @Test
+    void snapshotsAuditFieldsBeforeContextCleanup() throws Exception {
+        long start = System.currentTimeMillis();
+        mvc(false).perform(post("/api/audit").header("X-Forwarded-For", "192.0.2.1"))
+                .andExpect(content().string("ok"));
+        var saved = ArgumentCaptor.forClass(LogApi.class);
+        verify(logs).submit(saved.capture());
+        LogApi entry = saved.getValue();
+        assertEquals("u1", entry.getCrtUser());
+        assertEquals("测试用户", entry.getCrtName());
+        assertEquals("测试备注", entry.getRemark());
+        assertEquals("192.0.2.1", entry.getCrtHost());
+        assertTrue(entry.getCrtTime().getTime() >= start && entry.getCrtTime().getTime() <= System.currentTimeMillis());
+        assertNull(BaseContextHandler.getHoldMap());
     }
 
     @Test
@@ -77,7 +101,7 @@ class RequestPipelineTest {
             mvc.perform(signed).andExpect(status().isOk()).andExpect(content().string(body));
         }
         var saved = ArgumentCaptor.forClass(LogApi.class);
-        verify(logs, times(2)).save(saved.capture());
+        verify(logs, times(2)).submit(saved.capture());
         assertEquals("", saved.getAllValues().get(0).getRequest());
         assertEquals(body, saved.getValue().getRequest());
     }
@@ -93,7 +117,7 @@ class RequestPipelineTest {
         mvc.perform(post("/api/ignore")).andExpect(header().doesNotExist("FaNoLog"));
         mvc.perform(post("/api/base/admin/logApi/page").contentType("application/json").content(body)).andExpect(content().string(body));
         var saved = ArgumentCaptor.forClass(LogApi.class);
-        verify(logs, times(3)).save(saved.capture());
+        verify(logs, times(3)).submit(saved.capture());
         LogApi echo = saved.getAllValues().get(0);
         assertEquals("/api/echo/{id}", echo.getUrl());
         assertFalse(echo.getHeaders().contains("private"));
@@ -113,7 +137,7 @@ class RequestPipelineTest {
         mvc(false).perform(post("/api/echo/1").contentType("application/json;charset=UTF-8").content(bytes))
                 .andExpect(content().bytes(bytes));
         var saved = ArgumentCaptor.forClass(LogApi.class);
-        verify(logs).save(saved.capture());
+        verify(logs).submit(saved.capture());
         LogApi entry = saved.getValue();
         assertEquals(limit + 1, entry.getReqSize());
         assertEquals(limit + 1, entry.getRetSize());
@@ -129,7 +153,7 @@ class RequestPipelineTest {
         mvc(false).perform(post("/api/echo/1").contentType("application/json").content(bytes))
                 .andExpect(content().bytes(bytes));
         var saved = ArgumentCaptor.forClass(LogApi.class);
-        verify(logs).save(saved.capture());
+        verify(logs).submit(saved.capture());
         assertEquals(body, saved.getValue().getRequest());
         assertEquals(body, saved.getValue().getResponse());
     }

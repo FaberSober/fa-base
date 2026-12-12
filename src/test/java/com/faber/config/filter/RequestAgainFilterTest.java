@@ -1,7 +1,6 @@
 package com.faber.config.filter;
 
 import com.faber.api.base.admin.biz.ConfigSysBiz;
-import com.faber.api.base.admin.biz.LogApiBiz;
 import com.faber.core.constant.FaSetting;
 import com.faber.core.vo.config.FaConfig;
 import org.junit.jupiter.api.Test;
@@ -41,7 +40,7 @@ class RequestAgainFilterTest {
             assertEquals("日志已清理", response.getContentAsString(StandardCharsets.UTF_8));
             assertEquals(null, BaseContextHandler.getUserId());
         }
-        verifyNoInteractions(filter.logApiBiz);
+        verifyNoInteractions(filter.requestLogWriter);
         assertFalse(RequestAgainFilter.isJobLogReadRequest("POST", "/api/base/admin/jobLog/read/1"));
         assertFalse(RequestAgainFilter.isJobLogReadRequest("GET", "/api/base/admin/jobLog/page"));
         assertFalse(RequestAgainFilter.isJobLogReadRequest("GET", "/api/base/admin/jobLog/read/1/extra"));
@@ -60,14 +59,14 @@ class RequestAgainFilterTest {
         request.addHeader(com.faber.core.constant.CommonConstants.FA_FROM, "web");
         assertThrows(BuzzException.class, () -> new RequestIntegrityFilter(settings).doFilter(request, new MockHttpServletResponse(),
                 (req, res) -> { throw new AssertionError("签名失败不应调用业务接口"); }));
-        verifyNoInteractions(filter.logApiBiz);
+        verifyNoInteractions(filter.requestLogWriter);
     }
 
     private RequestAgainFilter jobLogFilter() {
         RequestAgainFilter filter = new RequestAgainFilter();
         filter.configSysBiz = mock(ConfigSysBiz.class);
         when(filter.configSysBiz.getConfig()).thenReturn(new FaConfig());
-        filter.logApiBiz = mock(LogApiBiz.class);
+        filter.requestLogWriter = mock(RequestLogWriter.class);
         return filter;
     }
 
@@ -95,7 +94,7 @@ class RequestAgainFilterTest {
         RequestAgainFilter filter = new RequestAgainFilter();
         filter.configSysBiz = mock(ConfigSysBiz.class);
         when(filter.configSysBiz.getConfig()).thenReturn(new FaConfig());
-        filter.logApiBiz = mock(LogApiBiz.class);
+        filter.requestLogWriter = mock(RequestLogWriter.class);
         for (String path : new String[]{"/api/portal/fileSave/createPreviewTicket", "/api/base/admin/fileSave/createPreviewTicket",
                 "/api/base/admin/fileSave/exchangePreviewTicket", "/api/base/admin/fileSave/getPreviewFile/test-session",
                 "/api/base/admin/fileSave/getPreviewDownload/test-session", "/api/base/admin/fileSave/getPreviewThumbnail/test-session"}) {
@@ -110,7 +109,7 @@ class RequestAgainFilterTest {
             assertEquals("private, no-store", response.getHeader("Cache-Control"));
             assertEquals("no-referrer", response.getHeader("Referrer-Policy"));
         }
-        verifyNoInteractions(filter.logApiBiz);
+        verifyNoInteractions(filter.requestLogWriter);
         assertFalse(RequestAgainFilter.isFilePreviewCredentialRequest("/api/base/admin/fileSave/getFile/file-1"));
         assertFalse(RequestAgainFilter.isFilePreviewCredentialRequest("/api/base/admin/fileSave/exchangePreviewTicketExtra"));
         assertFalse(RequestAgainFilter.isFilePreviewCredentialRequest("/api/portal/fileSave/createPreviewTicketExtra"));

@@ -1,18 +1,13 @@
 package com.faber.config.filter;
 
 import cn.hutool.core.util.StrUtil;
-import cn.hutool.http.useragent.UserAgent;
-import cn.hutool.http.useragent.UserAgentUtil;
 import com.faber.api.base.admin.biz.ConfigSysBiz;
-import com.faber.api.base.admin.biz.LogApiBiz;
 import com.faber.api.base.admin.entity.LogApi;
 import com.faber.core.config.filter.wrapper.BodyHttpServletRequestWrapper;
 import com.faber.core.config.filter.wrapper.BodyHttpServletResponseWrapper;
 import com.faber.core.constant.CommonConstants;
 import com.faber.core.context.BaseContextHandler;
 import com.faber.core.enums.LogCrudEnum;
-import com.faber.core.utils.IpUtils;
-import com.faber.core.vo.utils.IpAddr;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -50,7 +45,7 @@ public class RequestAgainFilter implements Filter {
     @Value("${fa.log.body-limit-bytes:16384}")
     int bodyLimit = 16384;
 
-    @Resource LogApiBiz logApiBiz;
+    @Resource RequestLogWriter requestLogWriter;
     @Resource ConfigSysBiz configSysBiz;
 
     @Override
@@ -132,15 +127,6 @@ public class RequestAgainFilter implements Filter {
         logApi.setMethod(request.getMethod());
         logApi.setAgent(request.getHeader("User-Agent"));
 
-        // 解析agent字符串
-        UserAgent ua = UserAgentUtil.parse(logApi.getAgent());
-        if (ua != null) {
-            logApi.setOs(ua.getOs().toString());
-            logApi.setBrowser(ua.getBrowser().toString());
-            logApi.setVersion(ua.getVersion());
-            logApi.setMobile(ua.isMobile());
-        }
-
         // 自定义Header信息
         logApi.setFaFrom(request.getHeader(CommonConstants.FA_FROM));
         try {
@@ -165,23 +151,13 @@ public class RequestAgainFilter implements Filter {
 
         logApi.setDuration(System.currentTimeMillis() - startTime);
 
-        // 获取IP地址
-        IpAddr ipAddr = IpUtils.getIpAddrByApi(logApi.getCrtHost());
-        if (ipAddr != null) {
-            logApi.setPro(ipAddr.getPro());
-            logApi.setCity(ipAddr.getCity());
-            logApi.setAddr(ipAddr.getAddr());
-        }
-
-        // 取备注
         logApi.setRemark(BaseContextHandler.getLogRemark());
-
-        try {
-            logApiBiz.save(logApi);
-        } catch (Exception e) {
-            // 日志基础设施故障不得影响已完成的业务请求。
-            log.error("保存请求日志失败", e);
+        logApi.setCrtTime(new Date());
+        if (BaseContextHandler.getLogin()) {
+            logApi.setCrtUser(BaseContextHandler.getUserId());
+            logApi.setCrtName(BaseContextHandler.getName());
         }
+        requestLogWriter.submit(logApi);
     }
 
     private static int logSize(long size) {

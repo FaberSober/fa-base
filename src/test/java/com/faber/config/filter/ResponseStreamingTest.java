@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import com.faber.api.base.admin.biz.ConfigSysBiz;
-import com.faber.api.base.admin.biz.LogApiBiz;
 import com.faber.core.vo.config.FaConfig;
 import org.springframework.web.servlet.HandlerMapping;
 
@@ -85,7 +84,7 @@ class ResponseStreamingTest {
         var filter = new RequestAgainFilter();
         filter.configSysBiz = mock(ConfigSysBiz.class);
         when(filter.configSysBiz.getConfig()).thenReturn(new FaConfig());
-        filter.logApiBiz = mock(LogApiBiz.class);
+        filter.requestLogWriter = mock(RequestLogWriter.class);
         var request = new MockHttpServletRequest("GET", "/api/stream");
         request.setAsyncSupported(true);
         request.setAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE, "/api/stream");
@@ -101,6 +100,6 @@ class ResponseStreamingTest {
         async.getResponse().getOutputStream().write('b');
         async.complete();
         assertEquals("ab", response.getContentAsString());
-        verifyNoInteractions(filter.logApiBiz);
+        verifyNoInteractions(filter.requestLogWriter);
     }
 }
