@@ -1,5 +1,6 @@
 package com.faber.api.base.rbac.vo.ret;
 
+import com.faber.api.base.icon.FaIcon;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.faber.api.base.rbac.entity.RbacMenu;
 import com.faber.api.base.rbac.enums.RbacLinkTypeEnum;
@@ -29,7 +30,7 @@ public class RbacMenuExportVo {
         private RbacMenuLevelEnum level;
         private String icon;
         @JsonInclude(JsonInclude.Include.NON_EMPTY)
-        private String iconSvg;
+        private FaIcon iconConfig;
         private Boolean status;
         private Boolean tenantRequired;
         private RbacLinkTypeEnum linkType;
@@ -44,7 +45,7 @@ public class RbacMenuExportVo {
             node.sort = menu.getSort();
             node.level = menu.getLevel();
             node.icon = menu.getIcon();
-            node.iconSvg = menu.getIconSvg();
+            node.iconConfig = menu.getIconConfig();
             node.status = menu.getStatus();
             node.tenantRequired = menu.getTenantRequired();
             node.linkType = menu.getLinkType();

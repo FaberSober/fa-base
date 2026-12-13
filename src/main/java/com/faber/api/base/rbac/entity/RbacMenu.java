@@ -1,5 +1,10 @@
 package com.faber.api.base.rbac.entity;
 
+import com.faber.api.base.icon.FaIcon;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.faber.core.config.mybatis.handler.UniversalJsonTypeHandler;
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.alibaba.excel.annotation.ExcelIgnore;
 import com.alibaba.excel.annotation.ExcelProperty;
 import com.baomidou.mybatisplus.annotation.IdType;
@@ -26,7 +31,7 @@ import jakarta.validation.constraints.Size;
  * @date 2022-09-19 11:40:40
  */
 @FaModalName(name = "BASE-权限表")
-@TableName("base_rbac_menu")
+@TableName(value = "base_rbac_menu", autoResultMap = true)
 @Data
 public class RbacMenu extends BaseDelEntity {
 
@@ -70,7 +75,19 @@ public class RbacMenu extends BaseDelEntity {
     private String icon;
 
     @ExcelIgnore
-    private String iconSvg;
+    @TableField(typeHandler = UniversalJsonTypeHandler.class)
+    private FaIcon iconConfig;
+
+    @ExcelIgnore
+    @JsonIgnore
+    @TableField(exist = false)
+    private boolean iconConfigProvided;
+
+    @JsonSetter("iconConfig")
+    public void setIconConfigFromJson(FaIcon value) {
+        iconConfig = value;
+        iconConfigProvided = true;
+    }
 
     @ExcelProperty("是否启用0-禁用/1-启用")
     private Boolean status;

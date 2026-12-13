@@ -1,5 +1,8 @@
 package com.faber.api.base.rbac.biz;
 
+import com.faber.api.base.icon.FaIcon;
+import com.faber.api.base.icon.IconSvg;
+import com.faber.api.base.icon.IconValidator;
 import com.baomidou.mybatisplus.extension.conditions.query.LambdaQueryChainWrapper;
 import com.faber.api.base.rbac.entity.RbacMenu;
 import com.faber.api.base.rbac.enums.RbacLinkTypeEnum;
@@ -23,7 +26,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-class RbacMenuSvgTest {
+class RbacMenuIconTest {
     private static final String OPEN_SVG = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\">";
     private static final String COLOR_SVG = OPEN_SVG
             + "<defs><linearGradient id=\"brand\"><stop stop-color=\"#f00\"/><stop offset=\"1\" stop-color=\"#00f\"/>"
@@ -31,8 +34,8 @@ class RbacMenuSvgTest {
 
     @Test
     void retainsNativeColorsAndLocalGradients() {
-        assertEquals(COLOR_SVG, RbacMenuSvg.validate(COLOR_SVG, RbacMenuScopeEnum.WEB));
-        assertThrows(BuzzException.class, () -> RbacMenuSvg.validate(COLOR_SVG, RbacMenuScopeEnum.APP));
+        assertEquals(COLOR_SVG, IconSvg.validate(COLOR_SVG));
+        assertThrows(BuzzException.class, () -> new RbacMenuBiz().validateIconConfig(new FaIcon("svg", COLOR_SVG, null), RbacMenuScopeEnum.APP));
     }
 
     @Test
@@ -40,8 +43,8 @@ class RbacMenuSvgTest {
         String start = OPEN_SVG + "<title>";
         String end = "</title></svg>";
         String atLimit = start + "界".repeat(5000) + "a".repeat(16_384 - 15_000 - start.length() - end.length()) + end;
-        assertEquals(atLimit, RbacMenuSvg.validate(atLimit, RbacMenuScopeEnum.WEB));
-        assertThrows(BuzzException.class, () -> RbacMenuSvg.validate(atLimit + " ", RbacMenuScopeEnum.WEB));
+        assertEquals(atLimit, IconSvg.validate(atLimit));
+        assertThrows(BuzzException.class, () -> IconSvg.validate(atLimit + " "));
     }
 
     @Test
@@ -52,7 +55,7 @@ class RbacMenuSvgTest {
                 OPEN_SVG + "<path style=\"fill: url(https://example.invalid/paint.svg)\"/></svg>",
                 "<?xml-stylesheet href=\"https://example.invalid/icon.css\"?>" + COLOR_SVG,
                 "<!DOCTYPE svg>" + COLOR_SVG)) {
-            assertThrows(BuzzException.class, () -> RbacMenuSvg.validate(svg, RbacMenuScopeEnum.WEB));
+            assertThrows(BuzzException.class, () -> IconSvg.validate(svg));
         }
     }
 
@@ -61,7 +64,7 @@ class RbacMenuSvgTest {
         RbacMenu current = menu();
         current.setIcon("mdi:home");
         RbacMenu source = menu();
-        source.setIconSvg(COLOR_SVG);
+        source.setIconConfig(new FaIcon("svg", COLOR_SVG, "#ff0000"));
         RbacMenuMapper mapper = mock(RbacMenuMapper.class);
         RbacMenuBiz biz = importBiz(current, mapper);
         RbacMenuImportReqVo request = request(RbacMenuExportVo.Node.from(source, null));
@@ -70,14 +73,14 @@ class RbacMenuSvgTest {
         assertEquals(1, biz.commitImport(request).getUpdatedCount());
         ArgumentCaptor<RbacMenu> saved = ArgumentCaptor.forClass(RbacMenu.class);
         verify(mapper).updateById(saved.capture());
-        assertEquals(COLOR_SVG, saved.getValue().getIconSvg());
+        assertEquals(source.getIconConfig(), saved.getValue().getIconConfig());
         assertEquals("", saved.getValue().getIcon());
     }
 
     @Test
     void oldJsonWithABuiltInIconClearsAnExistingSvg() throws Exception {
         RbacMenu current = menu();
-        current.setIconSvg(COLOR_SVG);
+        current.setIconConfig(new FaIcon("svg", COLOR_SVG, "#ff0000"));
         RbacMenu source = menu();
         source.setIcon("mdi:home");
         RbacMenuMapper mapper = mock(RbacMenuMapper.class);
@@ -88,8 +91,24 @@ class RbacMenuSvgTest {
         biz.commitImport(request);
         ArgumentCaptor<RbacMenu> saved = ArgumentCaptor.forClass(RbacMenu.class);
         verify(mapper).updateById(saved.capture());
-        assertEquals("", saved.getValue().getIconSvg());
+        verify(mapper).clearIconConfig(1L);
         assertEquals("mdi:home", saved.getValue().getIcon());
+    }
+
+    @Test
+    void distinguishesOmittedAndClearedConfig() throws Exception {
+        ObjectMapper json = new ObjectMapper();
+        assertEquals(false, json.readValue("{}", RbacMenu.class).isIconConfigProvided());
+        assertEquals(true, json.readValue("{\"iconConfig\":null}", RbacMenu.class).isIconConfigProvided());
+    }
+
+    @Test
+    void rejectsInvalidColorBeforeImport() throws Exception {
+        RbacMenu source = menu();
+        source.setIconConfig(new FaIcon("builtin", "mdi:home", "invalid"));
+        var request = request(RbacMenuExportVo.Node.from(source, null));
+        var biz = importBiz(menu(), mock(RbacMenuMapper.class));
+        assertThrows(BuzzException.class, () -> biz.previewImport(request));
     }
 
     private static RbacMenu menu() {
@@ -118,6 +137,7 @@ class RbacMenuSvgTest {
             }
         };
         ReflectionTestUtils.setField(biz, "baseMapper", mapper);
+        ReflectionTestUtils.setField(biz, "iconValidator", new IconValidator(null));
         return biz;
     }
 

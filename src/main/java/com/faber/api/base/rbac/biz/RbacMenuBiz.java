@@ -1,5 +1,7 @@
 package com.faber.api.base.rbac.biz;
 
+import com.faber.api.base.icon.FaIcon;
+import com.faber.api.base.icon.IconValidator;
 import com.faber.core.config.redis.annotation.FaCacheable;
 import java.io.IOException;
 import java.io.Serializable;
@@ -59,6 +61,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class RbacMenuBiz extends BaseTreeBiz<RbacMenuMapper, RbacMenu> {
 
+    @Lazy
+    @Resource
+    private IconValidator iconValidator;
+
     private static final int CONFIG_KEY_MAX_LENGTH = 64;
     private static final String EXPORT_SCHEMA = "fa-admin.menu";
     private static final int EXPORT_VERSION = 1;
@@ -69,7 +75,7 @@ public class RbacMenuBiz extends BaseTreeBiz<RbacMenuMapper, RbacMenu> {
     @Lazy
     @Resource TenantPermissionBiz tenantPermissionBiz;
 
-    @FaCacheable(name = RbacMenuMapper.PERMISSION_CACHE, key = "#scope.name()", condition = "#scope != null",
+    @FaCacheable(name = RbacMenuMapper.PERMISSION_CACHE, key = "'v2:' + #scope.name()", condition = "#scope != null",
             tenant = false, expire = 300, coordinated = true)
     public List<RbacMenu> listNavigationMenus(RbacMenuScopeEnum scope) {
         return lambdaQuery()
@@ -182,7 +188,7 @@ public class RbacMenuBiz extends BaseTreeBiz<RbacMenuMapper, RbacMenu> {
             entity.setTenantRequired(Boolean.TRUE.equals(node.getTenantRequired()));
             entity.setLevel(node.getLevel());
             entity.setIcon(emptyIfNull(node.getIcon()));
-            entity.setIconSvg(node.getIconSvg());
+            entity.setIconConfig(node.getIconConfig());
             entity.setStatus(node.getStatus());
             entity.setLinkType(node.getLinkType());
             entity.setLinkUrl(emptyIfNull(node.getLinkUrl()));
@@ -206,6 +212,7 @@ public class RbacMenuBiz extends BaseTreeBiz<RbacMenuMapper, RbacMenu> {
                 if (baseMapper.updateById(entity) <= 0) {
                     throw new BuzzException("菜单更新失败: " + node.getName());
                 }
+                if (current.getIconConfig() != null) clearReplacedIcon(entity);
                 if (requiredChanged) {
                     syncTenantRequiredPermission(
                             current,
@@ -290,8 +297,8 @@ public class RbacMenuBiz extends BaseTreeBiz<RbacMenuMapper, RbacMenu> {
             if (node.getLinkUrl() != null && node.getLinkUrl().length() > 255) {
                 throw new BuzzException("菜单链接地址长度不能超过 255 个字符: " + configKey);
             }
-            node.setIconSvg(RbacMenuSvg.validate(node.getIconSvg(), request.getScope()));
-            node.setIcon(node.getIconSvg().isEmpty() ? emptyIfNull(node.getIcon()) : "");
+            validateIconConfig(node.getIconConfig(), request.getScope());
+            node.setIcon(node.getIconConfig() == null ? emptyIfNull(node.getIcon()) : "");
             node.setLinkUrl(emptyIfNull(node.getLinkUrl()));
             node.setTenantRequired(Boolean.TRUE.equals(node.getTenantRequired()));
         }
@@ -345,7 +352,7 @@ public class RbacMenuBiz extends BaseTreeBiz<RbacMenuMapper, RbacMenu> {
             boolean sorted = !Objects.equals(current.getSort(), node.getSort());
             boolean updated = !Objects.equals(current.getName(), node.getName())
                     || !Objects.equals(emptyIfNull(current.getIcon()), node.getIcon())
-                    || !Objects.equals(emptyIfNull(current.getIconSvg()), node.getIconSvg())
+                    || !Objects.equals(current.getIconConfig(), node.getIconConfig())
                     || !Objects.equals(current.getStatus(), node.getStatus())
                     || !Objects.equals(current.getTenantRequired(), node.getTenantRequired())
                     || !Objects.equals(current.getLinkType(), node.getLinkType())
@@ -509,6 +516,7 @@ public class RbacMenuBiz extends BaseTreeBiz<RbacMenuMapper, RbacMenu> {
     @Transactional(rollbackFor = Exception.class)
     @Override
     public boolean save(RbacMenu entity) {
+        if (entity.getIconConfig() != null) prepareIconWrite(entity, null);
         if (Boolean.TRUE.equals(entity.getTenantRequired())) {
             checkTenantRequiredPermission();
         }
@@ -567,6 +575,7 @@ public class RbacMenuBiz extends BaseTreeBiz<RbacMenuMapper, RbacMenu> {
 //        if (count > 0) throw new BuzzException("链接已存在，不可重复录入");
 
         boolean updated = super.updateById(entity);
+        if (updated && current.getIconConfig() != null) clearReplacedIcon(entity);
         if (updated && requiredChanged) {
             syncTenantRequiredPermission(
                     current,
@@ -582,7 +591,9 @@ public class RbacMenuBiz extends BaseTreeBiz<RbacMenuMapper, RbacMenu> {
     @Override
     public boolean saveOrUpdate(RbacMenu entity) {
         prepareBatchIconWrite(entity);
-        return super.saveOrUpdate(entity);
+        boolean saved = super.saveOrUpdate(entity);
+        if (saved) clearReplacedIcon(entity);
+        return saved;
     }
 
     @FaCacheClear(pre = "rbac:")
@@ -590,7 +601,9 @@ public class RbacMenuBiz extends BaseTreeBiz<RbacMenuMapper, RbacMenu> {
     @Override
     public boolean updateBatchById(Collection<RbacMenu> entities, int batchSize) {
         entities.forEach(this::prepareBatchIconWrite);
-        return super.updateBatchById(entities, batchSize);
+        boolean saved = super.updateBatchById(entities, batchSize);
+        if (saved) entities.forEach(this::clearReplacedIcon);
+        return saved;
     }
 
     @FaCacheClear(pre = "rbac:")
@@ -598,13 +611,15 @@ public class RbacMenuBiz extends BaseTreeBiz<RbacMenuMapper, RbacMenu> {
     @Override
     public boolean saveOrUpdateBatch(Collection<RbacMenu> entities, int batchSize) {
         entities.forEach(this::prepareBatchIconWrite);
-        return super.saveOrUpdateBatch(entities, batchSize);
+        boolean saved = super.saveOrUpdateBatch(entities, batchSize);
+        if (saved) entities.forEach(this::clearReplacedIcon);
+        return saved;
     }
 
     @Override
     public boolean saveBatch(Collection<RbacMenu> entities, int batchSize) {
         for (RbacMenu entity : entities) {
-            if (entity.getIconSvg() != null) prepareIconWrite(entity, null);
+            if (entity.getIconConfig() != null) prepareIconWrite(entity, null);
         }
         return super.saveBatch(entities, batchSize);
     }
@@ -639,9 +654,6 @@ public class RbacMenuBiz extends BaseTreeBiz<RbacMenuMapper, RbacMenu> {
 
     @Override
     protected void saveBefore(RbacMenu entity) {
-        if (entity.getId() == null && entity.getIconSvg() != null) {
-            prepareIconWrite(entity, null);
-        }
         if (entity.getId() == null && StrUtil.isBlank(entity.getConfigKey())) {
             entity.setConfigKey(generateConfigKey());
         }
@@ -651,8 +663,8 @@ public class RbacMenuBiz extends BaseTreeBiz<RbacMenuMapper, RbacMenu> {
     }
 
     private void prepareBatchIconWrite(RbacMenu entity) {
-        boolean needsCurrent = entity.getScope() == null && StrUtil.isNotBlank(entity.getIconSvg())
-                || entity.getScope() == RbacMenuScopeEnum.APP && entity.getIcon() == null && entity.getIconSvg() == null;
+        boolean needsCurrent = entity.getScope() == null && entity.getIconConfig() != null
+                || entity.getScope() == RbacMenuScopeEnum.APP && entity.getIcon() == null && entity.getIconConfig() == null;
         RbacMenu current = needsCurrent && entity.getId() != null ? getById(entity.getId()) : null;
         prepareIconWrite(entity, current);
     }
@@ -662,13 +674,26 @@ public class RbacMenuBiz extends BaseTreeBiz<RbacMenuMapper, RbacMenu> {
         if (scope == null && current != null) {
             scope = current.getScope();
         }
-        if (entity.getIcon() != null || entity.getIconSvg() != null) {
-            String svg = RbacMenuSvg.validate(entity.getIconSvg(), scope);
-            entity.setIconSvg(svg);
-            // 空字符串让 MyBatis-Plus 在切换图标来源时实际更新另一列。
-            entity.setIcon(svg.isEmpty() ? emptyIfNull(entity.getIcon()) : "");
-        } else if (scope != RbacMenuScopeEnum.WEB && current != null && StrUtil.isNotBlank(current.getIconSvg())) {
-            throw new BuzzException("请先清除自定义 SVG 图标再变更菜单范围");
+        if (entity.getIconConfig() != null) {
+            validateIconConfig(entity.getIconConfig(), scope);
+            entity.setIcon("");
+        } else if (entity.isIconConfigProvided() || entity.getIcon() != null) {
+            entity.setIcon(emptyIfNull(entity.getIcon()));
+        } else if (scope != RbacMenuScopeEnum.WEB && current != null && current.getIconConfig() != null) {
+            throw new BuzzException("请先清除网页端图标再变更菜单范围");
+        }
+    }
+
+    void validateIconConfig(FaIcon config, RbacMenuScopeEnum scope) {
+        if (config == null) return;
+        if (scope != RbacMenuScopeEnum.WEB) throw new BuzzException("仅网页端菜单支持图标配置");
+        iconValidator.validate(config);
+    }
+
+    // 部分更新省略图标时保持原值，显式清空或切回旧标识时写入 SQL NULL。
+    private void clearReplacedIcon(RbacMenu entity) {
+        if (entity.getId() != null && entity.getIconConfig() == null && entity.getIcon() != null) {
+            baseMapper.clearIconConfig(entity.getId());
         }
     }
 

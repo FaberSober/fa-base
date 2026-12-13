@@ -30,13 +30,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SystemUpdateLogBizHeaderTest {
 
     @Test
-    void menuSvgMigrationHasAUniqueVersionInEveryDialect() throws Exception {
+    void menuIconConfigMigrationHasAUniqueVersionInEveryDialect() throws Exception {
         var parser = new SystemUpdateLogBiz();
         for (String dialect : new String[]{"mysql", "postgre", "oracle", "dm8"}) {
             var headers = parser.loadAndValidateSqlHeaders("fa-base", dialect);
             var matches = headers.stream().filter(header -> header.getVer() == 1_000_058L).toList();
             assertEquals(1, matches.size(), dialect);
-            assertEquals("1.0.58_base_rbac_menu_icon_svg.sql", matches.get(0).getFileName(), dialect);
+            assertEquals("1.0.58_base_rbac_menu_icon_config.sql", matches.get(0).getFileName(), dialect);
+            String sql = matches.get(0).getSql().replace("\"", "").replace("`", "");
+            String type = switch (dialect) {
+                case "mysql" -> "JSON";
+                case "postgre" -> "jsonb";
+                default -> "CLOB";
+            };
+            assertTrue(sql.contains("icon_config " + type), dialect);
+            assertFalse(sql.contains("icon_svg"), dialect);
         }
     }
 
