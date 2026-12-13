@@ -5,9 +5,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.faber.api.base.admin.vo.ret.RedisKeyDetailVo;
 import com.faber.api.base.admin.vo.ret.RedisKeyItemVo;
 import com.faber.api.base.admin.vo.ret.RedisKeyListVo;
+import com.faber.api.base.admin.vo.ret.RedisKeyTreePageVo;
 import com.faber.api.base.admin.vo.ret.RedisOverviewVo;
 import jakarta.annotation.Resource;
 import org.redisson.api.RBucket;
+import org.redisson.api.RFuture;
 import org.redisson.api.RKeys;
 import org.redisson.api.RList;
 import org.redisson.api.RMap;
@@ -18,6 +20,7 @@ import org.redisson.api.RType;
 import org.redisson.api.RedissonClient;
 import org.redisson.api.StreamGroup;
 import org.redisson.api.StreamMessageId;
+import org.redisson.api.options.KeysScanOptions;
 import org.redisson.client.codec.ByteArrayCodec;
 import org.redisson.client.protocol.ScoredEntry;
 import org.springframework.beans.factory.annotation.Value;
@@ -26,6 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collection;
@@ -33,6 +37,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 
 @Service
 @Transactional(rollbackFor = Exception.class)
@@ -41,6 +46,15 @@ public class RedisBiz {
     private static final int MAX_LIST_LIMIT = 1000;
     private static final int PREVIEW_TEXT_LIMIT = 120;
     private static final int STREAM_PREVIEW_LIMIT = 200;
+    private static final int TREE_SCAN_BATCH = 500;
+    private static final int TREE_PAGE_LIMIT = 100;
+    private static final int TREE_CACHE_SIZE = 4;
+    private static final long TREE_CACHE_TTL = Duration.ofSeconds(30).toNanos();
+
+    private final Map<String, TreeCacheEntry> keyTrees = new LinkedHashMap<>(TREE_CACHE_SIZE, 0.75f, true);
+
+    private record TreeCacheEntry(RedisKeyTree tree, long loadedAt) {
+    }
 
     @Resource
     private RedissonClient redisson;
@@ -85,6 +99,58 @@ public class RedisBiz {
         return data;
     }
 
+    public RedisKeyTreePageVo keyTree(String keyword, String prefix, String cursor, boolean refresh) {
+        RedisKeyTree tree = loadKeyTree(buildPattern(keyword), refresh);
+        var page = tree.page(prefix, cursor, TREE_PAGE_LIMIT);
+        var leaves = page.nodes().stream().filter(node -> node.key() != null).toList();
+        if (leaves.isEmpty()) return page;
+
+        var batch = redisson.createBatch();
+        var keys = batch.getKeys();
+        var types = new ArrayList<RFuture<RType>>(leaves.size());
+        var ttls = new ArrayList<RFuture<Long>>(leaves.size());
+        for (var leaf : leaves) {
+            types.add(keys.getTypeAsync(leaf.key()));
+            ttls.add(keys.remainTimeToLiveAsync(leaf.key()));
+        }
+        batch.execute();
+
+        var metadata = new LinkedHashMap<String, RedisKeyTreePageVo.KeyMetadata>();
+        for (int i = 0; i < leaves.size(); i++) {
+            RType type = types.get(i).toCompletableFuture().join();
+            long ttl = ttls.get(i).toCompletableFuture().join();
+            if (type != null && ttl >= -1) {
+                metadata.put(leaves.get(i).id(), new RedisKeyTreePageVo.KeyMetadata(mapType(type), ttl == -1 ? -1 : ttl / 1000));
+            }
+        }
+        return new RedisKeyTreePageVo(page.nodes(), page.nextCursor(), page.matchedKeys(), metadata);
+    }
+
+    private RedisKeyTree loadKeyTree(String pattern, boolean refresh) {
+        synchronized (keyTrees) {
+            long now = System.nanoTime();
+            keyTrees.values().removeIf(entry -> now - entry.loadedAt() >= TREE_CACHE_TTL);
+            TreeCacheEntry cached = keyTrees.get(pattern);
+            if (!refresh && cached != null) return cached.tree();
+
+            var scanOptions = KeysScanOptions.defaults().pattern(pattern).chunkSize(TREE_SCAN_BATCH);
+            var tree = new RedisKeyTree(redisson.getKeys().getKeys(scanOptions));
+            keyTrees.put(pattern, new TreeCacheEntry(tree, System.nanoTime()));
+            if (keyTrees.size() > TREE_CACHE_SIZE) {
+                var keys = keyTrees.keySet().iterator();
+                keys.next();
+                keys.remove();
+            }
+            return tree;
+        }
+    }
+
+    private void invalidateKeyTrees() {
+        synchronized (keyTrees) {
+            keyTrees.clear();
+        }
+    }
+
     public RedisKeyDetailVo detail(String key) {
         String redisKey = requireKey(key);
         RKeys keys = redisson.getKeys();
@@ -116,7 +182,9 @@ public class RedisBiz {
 
     public boolean delete(String key) {
         String redisKey = requireKey(key);
-        return redisson.getKeys().delete(redisKey) > 0;
+        boolean deleted = redisson.getKeys().delete(redisKey) > 0;
+        invalidateKeyTrees();
+        return deleted;
     }
 
     public long batchDelete(List<String> keys) {
@@ -124,13 +192,15 @@ public class RedisBiz {
             return 0;
         }
         List<String> validKeys = keys.stream()
-                .filter(StringUtils::hasText)
+                .filter(Objects::nonNull)
                 .distinct()
                 .toList();
         if (validKeys.isEmpty()) {
             return 0;
         }
-        return redisson.getKeys().delete(validKeys.toArray(new String[0]));
+        long deleted = redisson.getKeys().delete(validKeys.toArray(new String[0]));
+        invalidateKeyTrees();
+        return deleted;
     }
 
     private RedisKeyItemVo toKeyItem(String key) {
@@ -406,10 +476,10 @@ public class RedisBiz {
     }
 
     private String requireKey(String key) {
-        if (!StringUtils.hasText(key)) {
-            throw new IllegalArgumentException("Redis key不能为空");
+        if (key == null) {
+            throw new IllegalArgumentException("缺少 Redis Key");
         }
-        return key.trim();
+        return key;
     }
 
     private Long normalizeTtl(long ttl) {

@@ -3,6 +3,7 @@ package com.faber.api.base.admin.rest;
 import com.faber.api.base.admin.biz.RedisBiz;
 import com.faber.api.base.admin.vo.ret.RedisKeyDetailVo;
 import com.faber.api.base.admin.vo.ret.RedisKeyListVo;
+import com.faber.api.base.admin.vo.ret.RedisKeyTreePageVo;
 import com.faber.api.base.admin.vo.ret.RedisOverviewVo;
 import com.faber.core.annotation.FaLogBiz;
 import com.faber.core.annotation.FaLogOpr;
@@ -42,6 +43,17 @@ public class RedisController extends BaseResHandler {
             @RequestParam(defaultValue = "300") Integer limit
     ) {
         return ok(redisBiz.listKeys(keyword, limit));
+    }
+
+    @FaLogOpr("Redis键目录")
+    @GetMapping("/keyTree")
+    public Ret<RedisKeyTreePageVo> keyTree(
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "") String prefix,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "false") boolean refresh
+    ) {
+        return ok(redisBiz.keyTree(keyword, prefix, cursor, refresh));
     }
 
     @FaLogOpr("Redis键详情")
