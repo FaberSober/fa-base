@@ -1,6 +1,7 @@
 import { SearchOutlined, UploadOutlined } from '@ant-design/icons';
 import { Button, Form, Input, Space } from 'antd';
 import {
+  compactSystemColumns,
   AuthDelBtn,
   BaseBizTable,
   BaseDrawer,
@@ -14,7 +15,7 @@ import {
   useDeleteByQuery,
   useTableQueryParams,
 } from '@fa/ui';
-import { CommonExcelUploadModal, compactSystemColumns } from '@features/fa-admin-pages/components';
+import { CommonExcelUploadModal } from '@features/fa-admin-pages/components';
 import { ${secondModuleName}Api as api } from '@/services';
 import type { ${moduleNameUpperCaseFirstOne} } from '@/types';
 import ${className}Modal from './modal/${className}Modal';
