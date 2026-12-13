@@ -7,6 +7,7 @@ import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.faber.core.annotation.FaFileAccess;
 import com.faber.api.base.admin.biz.FileSaveBiz;
+import com.faber.api.base.icon.IconImage;
 import com.faber.api.base.admin.biz.FilePreviewTicketBiz;
 import com.faber.api.base.admin.entity.FileSave;
 import com.faber.api.base.admin.vo.req.FilePreviewExchangeReqVo;
@@ -85,6 +86,13 @@ public class FileSaveController extends BaseController<FileSaveBiz, FileSave, St
     @LogNoRet
     public void getPreviewDownload(@PathVariable("session") String session) throws IOException {
         filePreviewTicketBiz.downloadFileBySession(session);
+    }
+
+    @PostMapping("/uploadIcon")
+    @ResponseBody
+    public Ret<FileSave> uploadIcon(@RequestParam("file") MultipartFile file) throws IOException {
+        IconImage.validate(file.getOriginalFilename(), file.getSize(), file.getInputStream());
+        return ok(baseBiz.upload(file));
     }
 
     @FaLogOpr(value = "上传文件", crud = LogCrudEnum.C)
