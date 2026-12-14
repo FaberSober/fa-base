@@ -1352,7 +1352,7 @@ INSERT INTO base_rbac_menu (id, parent_id, name, sort, "LEVEL", icon, status, li
 
 INSERT INTO base_rbac_menu (id, parent_id, name, sort, "LEVEL", icon, status, link_type, link_url, crt_time, crt_user, crt_name, crt_host, upd_time, upd_user, upd_name, upd_host, deleted) VALUES (12000000, 0, '系统设置', 4, 0, 'mdi:cog', 1, 1, '/admin/system', TIMESTAMP '2022-09-19 16:56:23', '1', '超级管理员1', '127.0.0.1', NULL, NULL, NULL, NULL, 0);
 
-INSERT INTO base_rbac_menu (id, parent_id, name, sort, "LEVEL", icon, status, link_type, link_url, crt_time, crt_user, crt_name, crt_host, upd_time, upd_user, upd_name, upd_host, deleted) VALUES (10010000, 10000000, '工作台', 0, 1, 'desktop', 1, 1, '/admin/home/desktop', TIMESTAMP '2023-01-03 16:07:53', '1', '超级管理员1', '127.0.0.1', NULL, NULL, NULL, NULL, 0);
+INSERT INTO base_rbac_menu (id, parent_id, name, sort, "LEVEL", icon, status, link_type, link_url, crt_time, crt_user, crt_name, crt_host, upd_time, upd_user, upd_name, upd_host, deleted) VALUES (10010000, 10000000, '工作台', 0, 1, 'mdi:monitor', 1, 1, '/admin/home/desktop', TIMESTAMP '2023-01-03 16:07:53', '1', '超级管理员1', '127.0.0.1', NULL, NULL, NULL, NULL, 0);
 
 INSERT INTO base_rbac_menu (id, parent_id, name, sort, "LEVEL", icon, status, link_type, link_url, crt_time, crt_user, crt_name, crt_host, upd_time, upd_user, upd_name, upd_host, deleted) VALUES (12010000, 12000000, '智能人事', 0, 1, 'mdi:users-group', 1, 1, '/admin/system/hr', TIMESTAMP '2022-09-19 16:58:28', '1', '超级管理员1', '127.0.0.1', NULL, NULL, NULL, NULL, 0);
 
