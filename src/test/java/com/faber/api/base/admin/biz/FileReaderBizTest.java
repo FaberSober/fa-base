@@ -1,0 +1,237 @@
+package com.faber.api.base.admin.biz;
+
+import com.alibaba.fastjson2.JSON;
+import com.faber.api.base.admin.entity.FileSave;
+import com.faber.core.context.BaseContextHandler;
+import com.faber.core.context.TenantContext;
+import com.faber.core.exception.BuzzException;
+import com.faber.core.utils.FaRedisUtils;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.redisson.api.*;
+
+import java.net.InetSocketAddress;
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+@SuppressWarnings("unchecked")
+class FileReaderBizTest {
+    final FileReaderProperties config = new FileReaderProperties();
+    final FileSaveBiz files = mock(FileSaveBiz.class);
+    final FaRedisUtils redis = mock(FaRedisUtils.class);
+    final FileReaderBiz biz = new FileReaderBiz(config, new FileReaderClient(config), redis, files);
+    final FilePreviewTicketBiz.PreviewGrant grant = new FilePreviewTicketBiz.PreviewGrant();
+    final FileSave file = new FileSave();
+    final Map<String, String> values = new HashMap<>();
+    final Map<String, String> active = new HashMap<>();
+    final RBucket<String> gate = mock(RBucket.class);
+    HttpServer server;
+    volatile int status = 200;
+    volatile int deleteStatus = 204;
+    volatile String body, auth, deleted;
+    volatile String response = "{\"id\":\"0123456789abcdef\",\"entry\":\"/view/0123456789abcdef\"}";
+
+    @BeforeEach
+    void setup() throws Exception {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/previews", exchange -> {
+            try (exchange) {
+                auth = exchange.getRequestHeaders().getFirst("Authorization");
+                if ("DELETE".equals(exchange.getRequestMethod())) {
+                    deleted = exchange.getRequestURI().getPath();
+                    exchange.sendResponseHeaders(deleteStatus, -1);
+                    return;
+                }
+                body = new String(exchange.getRequestBody().readAllBytes());
+                if (status == 0) return;
+                if (status == -1) {
+                    try {
+                        Thread.sleep(1200);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return;
+                }
+                exchange.sendResponseHeaders(status, 0);
+                exchange.getResponseBody().write(response.getBytes());
+            }
+        });
+        server.start();
+        config.setEndpoint("http://127.0.0.1:" + server.getAddress().getPort());
+        config.setOrigin("https://files.example");
+        config.setKey(java.util.UUID.randomUUID().toString());
+        config.setTenant("t");
+        config.setSource("admin");
+        grant.setFileId("f");
+        grant.setTenantId("t");
+        grant.setDownloadAllowed(true);
+        grant.setUserId("u");
+        grant.setWatermarkText("测试/u");
+        file.setId("f");
+        file.setCrtUser("u");
+        file.setExt("pdf");
+        file.setContentType("application/pdf");
+        file.setOriginalFilename("附件.PDF");
+        file.setSize(8388608L);
+        when(files.getById("f")).thenReturn(file);
+        var redisson = mock(RedissonClient.class);
+        when(redis.getRedisson()).thenReturn(redisson);
+        when(redis.buildKey(anyString())).thenAnswer(i -> i.getArgument(0));
+        when(redisson.<String>getBucket(anyString())).thenReturn(gate);
+        when(gate.setIfAbsent(eq("1"), any(Duration.class))).thenReturn(true);
+        RMapCache<String,String> map = mock(RMapCache.class);
+        when(redisson.<String,String>getMapCache(anyString())).thenReturn(map);
+        when(map.get(anyString())).thenAnswer(i -> active.get(i.getArgument(0)));
+        when(map.readAllMap()).thenAnswer(i -> Map.copyOf(active));
+        when(map.replace(anyString(), anyString(), anyString()))
+                .thenAnswer(i -> active.replace(i.getArgument(0), i.getArgument(1), i.getArgument(2)));
+        when(map.remove(anyString())).thenAnswer(i -> active.remove(i.getArgument(0)));
+        when(map.put(anyString(), anyString(), anyLong(), any(TimeUnit.class)))
+                .thenAnswer(i -> active.put(i.getArgument(0), i.getArgument(1)));
+        when(redis.getStr(anyString())).thenAnswer(i -> values.get(i.getArgument(0)));
+        doAnswer(i -> values.put(i.getArgument(0), i.getArgument(1))).when(redis)
+                .set(anyString(), anyString(), anyLong(), any(TimeUnit.class));
+    }
+
+    @AfterEach
+    void stop() {
+        server.stop(0);
+        BaseContextHandler.remove();
+    }
+
+    String offer() {
+        config.setEngine("viewer");
+        values.put("file-preview:session:s", JSON.toJSONString(grant));
+        return biz.offer("s", grant, file, System.currentTimeMillis() + 600000);
+    }
+
+    @Test
+    void defaultAndIneligibleResourcesNeverAllocateViewer() {
+        assertNull(biz.offer("s", grant, file, Long.MAX_VALUE));
+        config.setUsers(Set.of("another"));
+        assertNull(offer());
+        config.setUsers(Set.of());
+        file.setSize(8388609L);
+        assertNull(offer());
+        file.setSize(1L);
+        file.setCrtUser("another");
+        assertNull(offer());
+        file.setCrtUser("u");
+        file.setExt("ofd");
+        assertNull(offer());
+        file.setExt("pdf");
+        grant.setDownloadAllowed(false);
+        assertNull(offer());
+        assertNull(body);
+    }
+
+    @Test
+    void contractAndCloseRetry() {
+        var result = biz.open(offer(), true, false);
+        assertEquals("viewer", result.engine());
+        assertEquals("/view/0123456789abcdef", result.entry());
+        assertEquals("Bearer " + config.getKey(), auth);
+        var json = JSON.parseObject(body);
+        assertEquals("https://files.example/api/base/admin/fileSave/getPreviewFile/s", json.getString("url"));
+        assertEquals("compact", json.getJSONObject("viewer").getString("mode"));
+        assertEquals("测试/u", json.getJSONObject("watermark").getString("text"));
+        assertTrue(json.getJSONObject("permissions").getBooleanValue("allowOriginal"));
+        assertFalse(JSON.toJSONString(result).contains(config.getKey()));
+        assertFalse(JSON.toJSONString(result).contains("files.example"));
+        deleteStatus = 503;
+        assertFalse(biz.close(result.closeHandle()));
+        deleteStatus = 204;
+        biz.cleanup();
+        assertEquals("/api/previews/0123456789abcdef", deleted);
+        assertTrue(active.isEmpty());
+        assertTrue(biz.close(result.closeHandle()));
+    }
+
+    @Test
+    void removedSessionTriggersRevocation() {
+        biz.open(offer(), false, false);
+        values.clear();
+        biz.cleanup();
+        assertTrue(active.isEmpty());
+        assertNotNull(deleted);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 415, 502, 503})
+    void technicalFailuresRespectSwitch(int code) {
+        status = code;
+        String handle = offer();
+        assertEquals("kk", biz.open(handle, false, false).engine());
+        config.setFallback(false);
+        assertThrows(BuzzException.class, () -> biz.open(handle, false, false));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {401, 403, 302, 200})
+    void rejectedOrUntrustedEntryNeverFallsBack(int code) {
+        status = code;
+        response = response.replace("/view/", "//example.org/");
+        assertThrows(BuzzException.class, () -> biz.open(offer(), false, false));
+    }
+
+    @Test
+    void invalidOrChangedAuthorizationBlocksEvenManualFallback() {
+        String handle = offer();
+        assertThrows(BuzzException.class, () -> biz.open("a".repeat(32), false, true));
+        TenantContext.setTenantId("other");
+        assertThrows(BuzzException.class, () -> biz.open(handle, false, true));
+        BaseContextHandler.remove();
+        when(files.getById("f")).thenReturn(null);
+        assertThrows(BuzzException.class, () -> biz.open(handle, false, true));
+        when(files.getById("f")).thenReturn(file);
+        values.remove("file-preview:session:s");
+        assertThrows(BuzzException.class, () -> biz.open(handle, false, false));
+        assertNull(body);
+    }
+
+    @Test
+    void timeoutFallsBackWithoutRetryingCreation() {
+        config.setTimeoutSeconds(1);
+        status = -1;
+        assertEquals("kk", biz.open(offer(), false, false).engine());
+        assertNotNull(body);
+        assertTrue(active.isEmpty());
+    }
+
+    @Test
+    void nearExpiryAndConcurrentRequestsDoNotStartAnotherSession() {
+        String handle = offer();
+        String shortHandle = biz.offer("s", grant, file, System.currentTimeMillis() + 20000);
+        assertEquals("kk", biz.open(shortHandle, false, false).engine());
+        when(gate.setIfAbsent(eq("1"), any(Duration.class))).thenReturn(false);
+        assertThrows(BuzzException.class, () -> biz.open(handle, false, false));
+        config.setEngine("kk");
+        assertEquals("kk", biz.open(handle, false, false).engine());
+        assertNull(body);
+    }
+
+    @Test
+    void exchangeOffersHandleWithoutChangingOriginalStream() {
+        config.setEngine("viewer");
+        FilePreviewTicketBiz tickets = new FilePreviewTicketBiz();
+        tickets.faRedisUtils = redis;
+        tickets.fileSaveBiz = files;
+        tickets.fileReaderBiz = biz;
+        when(gate.getAndDelete()).thenReturn(JSON.toJSONString(grant), null);
+        var resource = tickets.exchangeTicket("ticket", true);
+        assertNotNull(resource.getReaderHandle());
+        assertNull(body);
+        assertThrows(BuzzException.class, () -> tickets.exchangeTicket("ticket", true));
+        var result = biz.open(resource.getReaderHandle(), false, false);
+        assertEquals("viewer", result.engine());
+        assertEquals(config.getOrigin() + resource.getPreviewUrl(), JSON.parseObject(body).getString("url"));
+    }
+}

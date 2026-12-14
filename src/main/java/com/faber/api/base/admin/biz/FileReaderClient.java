@@ -1,0 +1,92 @@
+package com.faber.api.base.admin.biz;
+
+import cn.hutool.core.util.StrUtil;
+import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONObject;
+import com.faber.core.exception.BuzzException;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Map;
+
+@Component
+@RequiredArgsConstructor
+class FileReaderClient {
+    private final FileReaderProperties config;
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
+
+    record Created(String id, String entry) {}
+
+    private boolean origin(String value) {
+        if (StrUtil.isBlank(value)) return false;
+        try {
+            URI uri = URI.create(value);
+            return uri.getHost() != null && uri.getUserInfo() == null && value.matches("https?://[^/?#]+");
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    boolean configured() {
+        return origin(config.getEndpoint()) && origin(config.getOrigin())
+                && StrUtil.isAllNotBlank(config.getTenant(), config.getSource(), config.getKey())
+                && config.getKey().getBytes(StandardCharsets.UTF_8).length >= 32
+                && config.getKey().matches("[!-~]+") && config.getTimeoutSeconds() > 0;
+    }
+
+    private HttpRequest.Builder request(String path, int timeout) {
+        return HttpRequest.newBuilder(URI.create(config.getEndpoint() + "/api/previews" + path))
+                .timeout(Duration.ofSeconds(timeout))
+                .header("Authorization", "Bearer " + config.getKey());
+    }
+
+    Created create(FilePreviewTicketBiz.PreviewGrant grant, String name, String session, boolean compact) throws IOException {
+        var body = Map.of("source", config.getSource(), "tenant", config.getTenant(),
+                "fileId", grant.getFileId(), "name", name,
+                "url", config.getOrigin() + FilePreviewTicketBiz.PREVIEW_FILE_PATH + session,
+                "permissions", Map.of("allowOriginal", true, "allowDownload", grant.isDownloadAllowed()),
+                "viewer", Map.of("mode", compact ? "compact" : "full"),
+                "watermark", Map.of("enabled", true, "text", grant.getWatermarkText()));
+        var post = request("", config.getTimeoutSeconds()).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(JSON.toJSONString(body))).build();
+        try {
+            var response = http.send(post, HttpResponse.BodyHandlers.ofString());
+            int status = response.statusCode();
+            if (status == 415 || status == 429 || status >= 500) throw new IOException("预览服务不可用");
+            if (status != 200) throw new BuzzException("预览申请被拒绝");
+            JSONObject data;
+            try {
+                data = JSON.parseObject(response.body());
+            } catch (RuntimeException e) {
+                throw new BuzzException("预览入口无效");
+            }
+            if (data == null || !(data.get("id") instanceof String id) || !id.matches("[a-zA-Z0-9_-]{16,128}")
+                    || !(data.get("entry") instanceof String entry) || !entry.matches("/view/[a-zA-Z0-9_-]{16,128}")) {
+                throw new BuzzException("预览入口无效");
+            }
+            return new Created(id, entry);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BuzzException("预览申请已取消");
+        }
+    }
+
+    boolean revoke(String id) {
+        try {
+            var delete = request("/" + id, 3).DELETE().build();
+            return http.send(delete, HttpResponse.BodyHandlers.discarding()).statusCode() == 204;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (IOException ignored) {
+            // 由 Redis 中的待撤销记录重试。
+        }
+        return false;
+    }
+}

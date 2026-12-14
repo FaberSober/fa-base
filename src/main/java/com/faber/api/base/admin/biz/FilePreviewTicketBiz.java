@@ -38,10 +38,11 @@ public class FilePreviewTicketBiz {
     private static final long TICKET_TTL_SECONDS = 180;
     private static final long SESSION_TTL_SECONDS = 600;
     private static final String TICKET_KEY_PREFIX = "file-preview:ticket:";
-    private static final String SESSION_KEY_PREFIX = "file-preview:session:";
-    private static final String PREVIEW_FILE_PATH = "/api/base/admin/fileSave/getPreviewFile/";
+    static final String SESSION_KEY_PREFIX = "file-preview:session:";
+    static final String PREVIEW_FILE_PATH = "/api/base/admin/fileSave/getPreviewFile/";
 
     @Resource FaRedisUtils faRedisUtils;
+    @Resource FileReaderBiz fileReaderBiz;
     @Resource FileSaveBiz fileSaveBiz;
 
     public FilePreviewTicketRetVo createTicket(String fileId) {
@@ -69,6 +70,10 @@ public class FilePreviewTicketBiz {
     }
 
     public FilePreviewResourceRetVo exchangeTicket(String ticket) {
+        return exchangeTicket(ticket, false);
+    }
+
+    public FilePreviewResourceRetVo exchangeTicket(String ticket, boolean offerReader) {
         String normalizedTicket = StrUtil.trim(ticket);
         if (StrUtil.isBlank(normalizedTicket)) {
             throw new BuzzException("预览凭证不能为空");
@@ -91,6 +96,7 @@ public class FilePreviewTicketBiz {
 
         FileSave fileSave = getFileOrThrow(grant.getFileId());
         String session = IdUtil.fastSimpleUUID();
+        long expiresAt = System.currentTimeMillis() + SESSION_TTL_SECONDS * 1000;
         faRedisUtils.set(sessionKey(session), JSON.toJSONString(grant), SESSION_TTL_SECONDS, TimeUnit.SECONDS);
 
         FilePreviewResourceRetVo result = new FilePreviewResourceRetVo();
@@ -101,7 +107,10 @@ public class FilePreviewTicketBiz {
         result.setSize(fileSave.getSize());
         result.setPreviewUrl(PREVIEW_FILE_PATH + session);
         result.setThumbnailUrl("/api/base/admin/fileSave/getPreviewThumbnail/" + session);
-        result.setExpiresAt(System.currentTimeMillis() + SESSION_TTL_SECONDS * 1000);
+        result.setExpiresAt(expiresAt);
+        if (offerReader) {
+            result.setReaderHandle(fileReaderBiz.offer(session, grant, fileSave, expiresAt));
+        }
         result.setDownloadUrl("/api/base/admin/fileSave/getPreviewDownload/" + session);
         result.setDownloadAllowed(grant.isDownloadAllowed());
         result.setWatermarkText(grant.getWatermarkText());
@@ -183,7 +192,7 @@ public class FilePreviewTicketBiz {
         return StrUtil.blankToDefault(name, username);
     }
 
-    private String resolveFilename(FileSave fileSave) {
+    static String resolveFilename(FileSave fileSave) {
         if (StrUtil.isNotBlank(fileSave.getOriginalFilename())) {
             return fileSave.getOriginalFilename();
         }

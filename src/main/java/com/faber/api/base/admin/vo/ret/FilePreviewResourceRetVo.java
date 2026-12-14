@@ -14,6 +14,7 @@ public class FilePreviewResourceRetVo {
     private String ext;
     private Long size;
     private String previewUrl;
+    private String readerHandle;
     private String thumbnailUrl;
     private Long expiresAt;
     private String downloadUrl;

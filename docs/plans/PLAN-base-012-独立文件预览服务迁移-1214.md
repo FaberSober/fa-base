@@ -2,13 +2,13 @@
 
 ## 目标与创建时间
 
-2026-12-14，待确认。保留 FA Admin 文件授权、原文件流和 kkFileView，先在管理端和 H5 灰度 PDF，再按格式扩展。仅规划宿主改动，不改 fa-file-viewer，不下线旧服务。
+2026-12-14，已确认。保留 FA Admin 文件授权、原文件流和 kkFileView，先在管理端和 H5 灰度 PDF，再按格式扩展。仅规划宿主改动，不改 fa-file-viewer，不下线旧服务。
 
 ## 功能清单
 
 | 编号 | 模块 | 功能 | 功能详情 | 当前规划 | 进度 |
 | --- | --- | --- | --- | --- | --- |
-| 01 | fa-base | PDF 阅读入口 | 复用已授权会话，后台申请、撤销和回退 | 本期开发 | ❌未开始 |
+| 01 | fa-base | PDF 阅读入口 | 复用已授权会话，后台申请、撤销和回退 | 本期开发 | ✅已完成 |
 | 02 | 管理端 | 普通附件 | 页面、弹窗按需加载阅读器 | 本期开发 | ❌未开始 |
 | 03 | 网盘 | 文档预览 | 保留网盘鉴权，隔离下载和编辑 | 本期开发 | ❌未开始 |
 | 04 | H5 | WebView 阅读 | 单次兑换、刷新、失效重开 | 本期开发 | ❌未开始 |
@@ -35,6 +35,14 @@
 - 以 Bearer 服务凭证 POST /api/previews，传 source、tenant、fileId、可信 version（可省略）、name、url、permissions、watermark、viewer。服务同步取件最多 20 秒，协调各层超时。后台保留 id，仅返回引擎、校验过的相对 /view/ 入口和不透明关闭句柄。入口 180 秒内一次兑换，HttpOnly Cookie 会话 600 秒。每次打开独立申请，关闭按句柄 DELETE /api/previews/{id}，原授权到期或撤销时后台定时清理并重试，禁止续开超出原授权。验证延迟兑换和撤销失败窗口，无法满足授权时限则不开放。
 - 非灰度或不支持的格式维持原路径。超时、容量满、服务不可用等技术失败仅在原授权仍有效且策略允许时回退一次。权限拒绝、失效、租户不符不降级。无可用旧服务时明确提示重开，不循环申请。
 - 自动验收用模拟服务验证请求契约、旧客户端兼容、重复兑换、伪造句柄、跨租户、删除、超限、401/403、415、502/503、超时、撤销及敏感字段隔离。人工验证无需，真实链路见 05。
+
+#### 01 接入记录
+
+- 后台配置前缀 `fa.file-reader`。默认 `engine=kk`，灰度时设 `engine=viewer`、`formats=pdf`、`tenant`（单个实际租户 ID）、`users`（用户 ID 列表，空表示该租户所有符合条件的用户）、`source`、`endpoint`（Viewer 内网源站）、`origin`（宿主取件源站）。两个源站均只含协议、主机和可选端口。密钥通过后台环境变量 `FA_FILEREADER_KEY` 注入，至少 32 字节可见 ASCII。默认 `timeout-seconds=25`、`fallback=true`。修改配置后重启生效，切回 kk 时保留服务配置直至旧会话清理完毕。
+- 普通附件无独立租户归属字段，当前仅向符合灰度、本人创建、允许下载、文件名/扩展名/MIME 匹配、大小 1 字节至 8 MiB 且水印可完整传递的 PDF 提供 readerHandle。网盘内部兑换保持旧路径，场景绑定与权限复核归 03。无句柄沿用原流程。
+- POST `/api/base/admin/fileSave/openReader`，请求头 `X-Reader-Handle` 传 readerHandle，可选查询参数 compact、legacy。engine=viewer 时使用 entry 一次并保留 closeHandle，engine=kk 时复用原资源。POST 同目录 closeReader，用同名请求头传 closeHandle。两个接口都不缓存或记录请求体、返回值。关闭失败后台重试。
+- 宿主每 5 秒检查会话，提前 30 秒安排撤销。剩余时间不足撤销余量加申请超时时间时按回退策略处理。进程停机、网络故障或定时任务延迟仍可能造成过期偏差，严格截止时间场景保持 kk，待服务支持绝对截止时间后再开放。
+- 自动验收通过，FileReaderBizTest、FilePreviewAccessTest、RequestAgainFilterTest 共 24 项。Viewer 使用本地 HTTP 模拟服务，Redis 和文件查询使用 mock。真实服务、存储、反向代理和双端验收归 05。
 
 ### 02 管理端普通附件
 

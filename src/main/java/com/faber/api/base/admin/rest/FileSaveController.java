@@ -7,6 +7,9 @@ import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.faber.core.annotation.FaFileAccess;
 import com.faber.api.base.admin.biz.FileSaveBiz;
+import com.faber.api.base.admin.biz.FileReaderBiz;
+import com.faber.api.base.admin.vo.ret.FileReaderRetVo;
+import com.faber.core.annotation.FaNoLog;
 import com.faber.api.base.icon.IconImage;
 import com.faber.api.base.admin.biz.FilePreviewTicketBiz;
 import com.faber.api.base.admin.entity.FileSave;
@@ -41,6 +44,7 @@ import jakarta.validation.Valid;
 @RequestMapping("/api/base/admin/fileSave")
 public class FileSaveController extends BaseController<FileSaveBiz, FileSave, String> {
 
+    @Resource FileReaderBiz fileReaderBiz;
     @Resource ConfigSysService configSysService;
     @Resource FilePreviewTicketBiz filePreviewTicketBiz;
 
@@ -58,7 +62,27 @@ public class FileSaveController extends BaseController<FileSaveBiz, FileSave, St
     @IgnoreUserToken
     @LogNoRet
     public Ret<FilePreviewResourceRetVo> exchangePreviewTicket(@Valid @RequestBody FilePreviewExchangeReqVo reqVo) {
-        return ok(filePreviewTicketBiz.exchangeTicket(reqVo.getTicket()));
+        return ok(filePreviewTicketBiz.exchangeTicket(reqVo.getTicket(), true));
+    }
+
+    @PostMapping("/openReader")
+    @ResponseBody
+    @IgnoreUserToken
+    @FaNoLog
+    @LogNoRet
+    public Ret<FileReaderRetVo> openReader(@RequestHeader("X-Reader-Handle") String handle,
+                                           @RequestParam(defaultValue = "false") boolean compact,
+                                           @RequestParam(defaultValue = "false") boolean legacy) {
+        return ok(fileReaderBiz.open(handle, compact, legacy));
+    }
+
+    @PostMapping("/closeReader")
+    @ResponseBody
+    @IgnoreUserToken
+    @FaNoLog
+    @LogNoRet
+    public Ret<Boolean> closeReader(@RequestHeader("X-Reader-Handle") String handle) {
+        return ok(fileReaderBiz.close(handle));
     }
 
     @FaLogOpr("文件预览流")
