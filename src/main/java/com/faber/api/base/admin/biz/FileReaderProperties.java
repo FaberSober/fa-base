@@ -13,6 +13,7 @@ import java.util.Set;
 @ConfigurationProperties("fa.file-reader")
 public class FileReaderProperties {
     private Set<String> formats = Set.of("pdf");
+    private String excelMode = "table";
     private Set<String> users = Set.of();
     private String tenant;
     private String source;

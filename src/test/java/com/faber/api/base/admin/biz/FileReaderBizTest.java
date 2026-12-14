@@ -277,4 +277,44 @@ class FileReaderBizTest {
         assertThrows(BuzzException.class, () -> tickets.downloadBySession("s"));
         verifyNoInteractions(files);
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"doc", "docx", "xls", "xlsx", "ppt", "pptx"})
+    void officeUsesSelectedFormatAndServerVersion(String ext) {
+        file.setExt(ext);
+        file.setOriginalFilename("报告." + ext);
+        file.setContentType("application/octet-stream");
+        file.setMd5("a".repeat(32));
+        assertNull(offer());
+        config.setFormats(Set.of(ext));
+        assertEquals("viewer", biz.open(offer(), true, false).engine());
+        var request = JSON.parseObject(body);
+        assertEquals(file.getMd5(), request.getString("version"));
+        var viewer = request.getJSONObject("viewer");
+        assertEquals("compact", viewer.getString("mode"));
+        assertEquals(ext.startsWith("xls") ? "table" : null, viewer.getString("excelMode"));
+        file.setContentType("application/pdf");
+        assertNull(offer());
+    }
+
+    @Test
+    void spreadsheetRespectsPrintPolicyAndVersionChange() {
+        file.setExt("XLSX");
+        file.setOriginalFilename("预算.XLSX");
+        file.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        config.setFormats(Set.of("xlsx"));
+        biz.open(offer(), false, true);
+        assertEquals("pdf", JSON.parseObject(body).getJSONObject("viewer").getString("excelMode"));
+        assertFalse(JSON.parseObject(body).containsKey("version"));
+        file.setCrtTime(new java.util.Date(123));
+        biz.open(offer(), false, false);
+        assertEquals("123", JSON.parseObject(body).getString("version"));
+        file.setUpdTime(new java.util.Date(12345));
+        config.setExcelMode("pdf");
+        biz.open(offer(), false, false);
+        assertEquals("pdf", JSON.parseObject(body).getJSONObject("viewer").getString("excelMode"));
+        assertEquals("12345", JSON.parseObject(body).getString("version"));
+        file.setOriginalFilename("预算.xls");
+        assertNull(offer());
+    }
 }

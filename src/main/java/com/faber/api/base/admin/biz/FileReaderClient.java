@@ -3,6 +3,7 @@ package com.faber.api.base.admin.biz;
 import cn.hutool.core.util.StrUtil;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
+import com.faber.api.base.admin.entity.FileSave;
 import com.faber.core.exception.BuzzException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -14,6 +15,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.Map;
 
 @Component
@@ -47,13 +49,27 @@ class FileReaderClient {
                 .header("Authorization", "Bearer " + config.getKey());
     }
 
-    Created create(FilePreviewTicketBiz.PreviewGrant grant, String name, String session, boolean compact, boolean hideDownload) throws IOException {
-        var body = Map.of("source", config.getSource(), "tenant", config.getTenant(),
-                "fileId", grant.getFileId(), "name", name,
+    Created create(FilePreviewTicketBiz.PreviewGrant grant, FileSave file, String session, boolean compact, boolean hideDownload) throws IOException {
+        Map<String, String> viewer = new HashMap<>();
+        viewer.put("mode", compact ? "compact" : "full");
+        if ("xls".equalsIgnoreCase(file.getExt()) || "xlsx".equalsIgnoreCase(file.getExt())) {
+            // 交互表格会下发完整工作簿，隐藏下载时使用打印版。
+            viewer.put("excelMode", !hideDownload && grant.isDownloadAllowed()
+                    && "table".equals(config.getExcelMode()) ? "table" : "pdf");
+        }
+        Map<String, Object> body = new HashMap<>(Map.of("source", config.getSource(), "tenant", config.getTenant(),
+                "fileId", grant.getFileId(), "name", FilePreviewTicketBiz.resolveFilename(file),
                 "url", config.getOrigin() + FilePreviewTicketBiz.PREVIEW_FILE_PATH + session,
                 "permissions", Map.of("allowOriginal", true, "allowDownload", grant.isDownloadAllowed() && !hideDownload),
-                "viewer", Map.of("mode", compact ? "compact" : "full"),
-                "watermark", Map.of("enabled", true, "text", grant.getWatermarkText()));
+                "viewer", viewer,
+                "watermark", Map.of("enabled", true, "text", grant.getWatermarkText())));
+        if (StrUtil.isNotBlank(file.getMd5()) && file.getMd5().matches("[0-9a-fA-F]{32}")) {
+            body.put("version", file.getMd5());
+        } else {
+            // 普通上传首次入库可能仅有创建时间，Viewer 另校验原件内容摘要。
+            var revision = file.getUpdTime() != null ? file.getUpdTime() : file.getCrtTime();
+            if (revision != null) body.put("version", String.valueOf(revision.getTime()));
+        }
         var post = request("", config.getTimeoutSeconds()).header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(JSON.toJSONString(body))).build();
         try {

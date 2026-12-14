@@ -19,11 +19,20 @@ import org.springframework.stereotype.Service;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 @Service
 @RequiredArgsConstructor
 public class FileReaderBiz {
+    private static final Map<String, String> MIME_TYPES = Map.of(
+            "pdf", "application/pdf",
+            "doc", "application/msword",
+            "docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "xls", "application/vnd.ms-excel",
+            "xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "ppt", "application/vnd.ms-powerpoint",
+            "pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation");
     private static final String PREFIX = "file-preview:reader:";
     private static final long REVOKE_MARGIN_MS = 30_000;
     private final FileReaderProperties config;
@@ -36,8 +45,7 @@ public class FileReaderBiz {
     record Active(String id, String session, long expiresAt) {}
 
     private boolean enabled(PreviewGrant grant) {
-        return config.getFormats().contains("pdf")
-                && client.configured() && config.getTenant().equals(grant.getTenantId())
+        return client.configured() && config.getTenant().equals(grant.getTenantId())
                 && (config.getUsers().isEmpty() || config.getUsers().contains(grant.getUserId()));
     }
 
@@ -68,8 +76,13 @@ public class FileReaderBiz {
     }
 
     private boolean supported(FileSave file, String mark) {
-        return "pdf".equalsIgnoreCase(file.getExt()) && "application/pdf".equalsIgnoreCase(file.getContentType())
-                && FilePreviewTicketBiz.resolveFilename(file).toLowerCase(Locale.ROOT).endsWith(".pdf")
+        String ext = StrUtil.nullToEmpty(file.getExt()).toLowerCase(Locale.ROOT);
+        String mime = MIME_TYPES.get(ext);
+        // 部分存储只记录二进制流，Office 文件内容仍由 Viewer 取件后校验。
+        boolean binaryOffice = !"pdf".equals(ext) && "application/octet-stream".equalsIgnoreCase(file.getContentType());
+        return mime != null && config.getFormats().contains(ext)
+                && (mime.equalsIgnoreCase(file.getContentType()) || binaryOffice)
+                && FilePreviewTicketBiz.resolveFilename(file).toLowerCase(Locale.ROOT).endsWith("." + ext)
                 && file.getSize() != null && file.getSize() > 0 && file.getSize() <= 8L * 1024 * 1024
                 && StrUtil.isNotBlank(mark) && mark.matches("[^\\p{Cntrl}]{1,32}");
     }
@@ -124,7 +137,7 @@ public class FileReaderBiz {
         try {
             FileReaderClient.Created created;
             try {
-                created = client.create(grant, FilePreviewTicketBiz.resolveFilename(file), binding.session(), compact, hideDownload);
+                created = client.create(grant, file, binding.session(), compact, hideDownload);
             } catch (IOException e) {
                 checkedFile(binding, verify(binding));
                 throw new BuzzException("阅读服务暂不可用，请稍后重试");
