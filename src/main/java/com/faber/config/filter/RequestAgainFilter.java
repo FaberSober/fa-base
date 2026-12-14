@@ -210,6 +210,7 @@ public class RequestAgainFilter implements Filter {
     static boolean isFilePreviewCredentialRequest(String uri) {
         String prefix = "/api/base/admin/fileSave/";
         return "/api/portal/fileSave/createPreviewTicket".equals(uri)
+                || uri.startsWith("/api/disk/store/file/previewResource/")
                 || (prefix + "createPreviewTicket").equals(uri) || (prefix + "exchangePreviewTicket").equals(uri)
                 || (prefix + "openReader").equals(uri) || (prefix + "closeReader").equals(uri)
                 || uri.startsWith(prefix + "getPreviewFile/") || uri.startsWith(prefix + "getPreviewDownload/")

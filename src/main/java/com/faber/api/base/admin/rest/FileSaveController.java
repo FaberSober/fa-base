@@ -72,8 +72,8 @@ public class FileSaveController extends BaseController<FileSaveBiz, FileSave, St
     @LogNoRet
     public Ret<FileReaderRetVo> openReader(@RequestHeader("X-Reader-Handle") String handle,
                                            @RequestParam(defaultValue = "false") boolean compact,
-                                           @RequestParam(defaultValue = "false") boolean legacy) {
-        return ok(fileReaderBiz.open(handle, compact, legacy));
+                                           @RequestParam(defaultValue = "false") boolean hideDownload) {
+        return ok(fileReaderBiz.open(handle, compact, hideDownload));
     }
 
     @PostMapping("/closeReader")

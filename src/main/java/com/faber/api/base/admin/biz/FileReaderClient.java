@@ -47,11 +47,11 @@ class FileReaderClient {
                 .header("Authorization", "Bearer " + config.getKey());
     }
 
-    Created create(FilePreviewTicketBiz.PreviewGrant grant, String name, String session, boolean compact) throws IOException {
+    Created create(FilePreviewTicketBiz.PreviewGrant grant, String name, String session, boolean compact, boolean hideDownload) throws IOException {
         var body = Map.of("source", config.getSource(), "tenant", config.getTenant(),
                 "fileId", grant.getFileId(), "name", name,
                 "url", config.getOrigin() + FilePreviewTicketBiz.PREVIEW_FILE_PATH + session,
-                "permissions", Map.of("allowOriginal", true, "allowDownload", grant.isDownloadAllowed()),
+                "permissions", Map.of("allowOriginal", true, "allowDownload", grant.isDownloadAllowed() && !hideDownload),
                 "viewer", Map.of("mode", compact ? "compact" : "full"),
                 "watermark", Map.of("enabled", true, "text", grant.getWatermarkText()));
         var post = request("", config.getTimeoutSeconds()).header("Content-Type", "application/json")

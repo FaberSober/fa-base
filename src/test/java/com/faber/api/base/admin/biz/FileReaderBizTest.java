@@ -27,7 +27,9 @@ class FileReaderBizTest {
     final FileReaderProperties config = new FileReaderProperties();
     final FileSaveBiz files = mock(FileSaveBiz.class);
     final FaRedisUtils redis = mock(FaRedisUtils.class);
-    final FileReaderBiz biz = new FileReaderBiz(config, new FileReaderClient(config), redis, files);
+    final org.springframework.beans.factory.ObjectProvider<DiskPreviewAccess> access =
+            mock(org.springframework.beans.factory.ObjectProvider.class);
+    final FileReaderBiz biz = new FileReaderBiz(config, new FileReaderClient(config), redis, files, access);
     final FilePreviewTicketBiz.PreviewGrant grant = new FilePreviewTicketBiz.PreviewGrant();
     final FileSave file = new FileSave();
     final Map<String, String> values = new HashMap<>();
@@ -108,14 +110,15 @@ class FileReaderBizTest {
     }
 
     String offer() {
-        config.setEngine("viewer");
         values.put("file-preview:session:s", JSON.toJSONString(grant));
         return biz.offer("s", grant, file, System.currentTimeMillis() + 600000);
     }
 
     @Test
     void defaultAndIneligibleResourcesNeverAllocateViewer() {
-        assertNull(biz.offer("s", grant, file, Long.MAX_VALUE));
+        config.setFormats(Set.of());
+        assertNull(offer());
+        config.setFormats(Set.of("pdf"));
         config.setUsers(Set.of("another"));
         assertNull(offer());
         config.setUsers(Set.of());
@@ -131,6 +134,13 @@ class FileReaderBizTest {
         grant.setDownloadAllowed(false);
         assertNull(offer());
         assertNull(body);
+    }
+
+    @Test
+    void hiddenDownloadDoesNotChangeOriginalGrant() {
+        biz.open(offer(), false, true);
+        assertFalse(JSON.parseObject(body).getJSONObject("permissions").getBooleanValue("allowDownload"));
+        assertTrue(grant.isDownloadAllowed());
     }
 
     @Test
@@ -166,11 +176,9 @@ class FileReaderBizTest {
 
     @ParameterizedTest
     @ValueSource(ints = {0, 415, 502, 503})
-    void technicalFailuresRespectSwitch(int code) {
+    void technicalFailuresRejectPreview(int code) {
         status = code;
         String handle = offer();
-        assertEquals("kk", biz.open(handle, false, false).engine());
-        config.setFallback(false);
         assertThrows(BuzzException.class, () -> biz.open(handle, false, false));
     }
 
@@ -183,14 +191,14 @@ class FileReaderBizTest {
     }
 
     @Test
-    void invalidOrChangedAuthorizationBlocksEvenManualFallback() {
+    void invalidOrChangedAuthorizationBlocksPreview() {
         String handle = offer();
-        assertThrows(BuzzException.class, () -> biz.open("a".repeat(32), false, true));
+        assertThrows(BuzzException.class, () -> biz.open("a".repeat(32), false, false));
         TenantContext.setTenantId("other");
-        assertThrows(BuzzException.class, () -> biz.open(handle, false, true));
+        assertThrows(BuzzException.class, () -> biz.open(handle, false, false));
         BaseContextHandler.remove();
         when(files.getById("f")).thenReturn(null);
-        assertThrows(BuzzException.class, () -> biz.open(handle, false, true));
+        assertThrows(BuzzException.class, () -> biz.open(handle, false, false));
         when(files.getById("f")).thenReturn(file);
         values.remove("file-preview:session:s");
         assertThrows(BuzzException.class, () -> biz.open(handle, false, false));
@@ -198,10 +206,10 @@ class FileReaderBizTest {
     }
 
     @Test
-    void timeoutFallsBackWithoutRetryingCreation() {
+    void timeoutFailsWithoutRetryingCreation() {
         config.setTimeoutSeconds(1);
         status = -1;
-        assertEquals("kk", biz.open(offer(), false, false).engine());
+        assertThrows(BuzzException.class, () -> biz.open(offer(), false, false));
         assertNotNull(body);
         assertTrue(active.isEmpty());
     }
@@ -210,17 +218,16 @@ class FileReaderBizTest {
     void nearExpiryAndConcurrentRequestsDoNotStartAnotherSession() {
         String handle = offer();
         String shortHandle = biz.offer("s", grant, file, System.currentTimeMillis() + 20000);
-        assertEquals("kk", biz.open(shortHandle, false, false).engine());
+        assertThrows(BuzzException.class, () -> biz.open(shortHandle, false, false));
         when(gate.setIfAbsent(eq("1"), any(Duration.class))).thenReturn(false);
         assertThrows(BuzzException.class, () -> biz.open(handle, false, false));
-        config.setEngine("kk");
-        assertEquals("kk", biz.open(handle, false, false).engine());
+        config.setFormats(Set.of());
+        assertThrows(BuzzException.class, () -> biz.open(handle, false, false));
         assertNull(body);
     }
 
     @Test
     void exchangeOffersHandleWithoutChangingOriginalStream() {
-        config.setEngine("viewer");
         FilePreviewTicketBiz tickets = new FilePreviewTicketBiz();
         tickets.faRedisUtils = redis;
         tickets.fileSaveBiz = files;
@@ -233,5 +240,41 @@ class FileReaderBizTest {
         var result = biz.open(resource.getReaderHandle(), false, false);
         assertEquals("viewer", result.engine());
         assertEquals(config.getOrigin() + resource.getPreviewUrl(), JSON.parseObject(body).getString("url"));
+    }
+
+    @Test
+    void diskPreviewRechecksMembershipAndRevokesActiveReaders() {
+        var disk = mock(DiskPreviewAccess.class);
+        when(access.getIfAvailable()).thenReturn(disk);
+        grant.setStoreFileId(23);
+        file.setCrtUser("another");
+        doAnswer(call -> {
+            assertEquals("u", BaseContextHandler.getUserId());
+            assertEquals("t", TenantContext.getTenantId());
+            return null;
+        }).when(disk).checkPreviewAccess(23, "f");
+        String handle = offer();
+        assertEquals("viewer", biz.open(handle, false, false).engine());
+        verify(disk, times(2)).checkPreviewAccess(23, "f");
+        assertNull(BaseContextHandler.getUserId());
+        doThrow(new BuzzException("已撤权")).when(disk).checkPreviewAccess(23, "f");
+        assertThrows(BuzzException.class, () -> biz.open(handle, false, false));
+        biz.cleanup();
+        assertNotNull(deleted);
+        assertTrue(active.isEmpty());
+        assertNull(TenantContext.getTenantId());
+        assertNull(BaseContextHandler.getUserId());
+    }
+
+    @Test
+    void diskStreamFailsClosedWithoutDiskModule() {
+        FilePreviewTicketBiz tickets = new FilePreviewTicketBiz();
+        tickets.faRedisUtils = redis;
+        tickets.fileReaderBiz = biz;
+        tickets.fileSaveBiz = files;
+        grant.setStoreFileId(23);
+        offer();
+        assertThrows(BuzzException.class, () -> tickets.downloadBySession("s"));
+        verifyNoInteractions(files);
     }
 }

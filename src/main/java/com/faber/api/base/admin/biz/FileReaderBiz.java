@@ -12,6 +12,7 @@ import com.faber.core.exception.BuzzException;
 import com.faber.core.utils.FaRedisUtils;
 import lombok.RequiredArgsConstructor;
 import org.redisson.api.RMapCache;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -29,20 +30,41 @@ public class FileReaderBiz {
     private final FileReaderClient client;
     private final FaRedisUtils redis;
     private final FileSaveBiz files;
+    private final ObjectProvider<DiskPreviewAccess> diskAccess;
 
     record Binding(String session, String fileId, String tenant, String user, long expiresAt) {}
     record Active(String id, String session, long expiresAt) {}
 
     private boolean enabled(PreviewGrant grant) {
-        return "viewer".equals(config.getEngine()) && config.getFormats().contains("pdf")
+        return config.getFormats().contains("pdf")
                 && client.configured() && config.getTenant().equals(grant.getTenantId())
                 && (config.getUsers().isEmpty() || config.getUsers().contains(grant.getUserId()));
+    }
+
+    // 取流和定时清理没有登录上下文，仅在权限查询期间使用服务端保存的身份。
+    void checkDiskAccess(PreviewGrant grant) {
+        if (grant.getStoreFileId() == null) return;
+        String user = BaseContextHandler.getUserId();
+        String tenant = TenantContext.getTenantId();
+        DiskPreviewAccess access = diskAccess.getIfAvailable();
+        if (access == null || StrUtil.isBlank(grant.getUserId())
+                || (StrUtil.isNotBlank(user) && !user.equals(grant.getUserId()))
+                || (StrUtil.isNotBlank(tenant) && !tenant.equals(grant.getTenantId()))) throw denied();
+        try {
+            BaseContextHandler.setUserId(grant.getUserId());
+            TenantContext.setTenantId(grant.getTenantId());
+            access.checkPreviewAccess(grant.getStoreFileId(), grant.getFileId());
+        } finally {
+            TenantContext.setTenantId(tenant);
+            BaseContextHandler.setUserId(user);
+        }
     }
 
     // 普通附件暂只开放本人创建且已明确允许下载的文件。
     private boolean authorized(PreviewGrant grant, FileSave file) {
         return file != null && grant.isDownloadAllowed() && StrUtil.isNotBlank(grant.getUserId())
-                && grant.getUserId().equals(file.getCrtUser()) && grant.getFileId().equals(file.getId());
+                && grant.getFileId().equals(file.getId())
+                && (grant.getStoreFileId() != null || grant.getUserId().equals(file.getCrtUser()));
     }
 
     private boolean supported(FileSave file, String mark) {
@@ -77,6 +99,7 @@ public class FileReaderBiz {
                 || !binding.fileId().equals(grant.getFileId()) || !grant.isDownloadAllowed()
                 || (StrUtil.isNotBlank(user) && !binding.user().equals(user))
                 || (StrUtil.isNotBlank(tenant) && !binding.tenant().equals(tenant))) throw denied();
+        checkDiskAccess(grant);
         return grant;
     }
 
@@ -86,14 +109,14 @@ public class FileReaderBiz {
         return file;
     }
 
-    public FileReaderRetVo open(String handle, boolean compact, boolean legacy) {
+    public FileReaderRetVo open(String handle, boolean compact, boolean hideDownload) {
         checkHandle(handle);
         Binding binding = JSON.parseObject(redis.getStr(PREFIX + handle), Binding.class);
         PreviewGrant grant = verify(binding);
         FileSave file = checkedFile(binding, grant);
-        if (!enabled(grant)) return new FileReaderRetVo("kk", null, null);
-        if (legacy || binding.expiresAt() - System.currentTimeMillis()
-                <= REVOKE_MARGIN_MS + config.getTimeoutSeconds() * 1000L) return fallback();
+        if (!enabled(grant)) throw denied();
+        if (binding.expiresAt() - System.currentTimeMillis()
+                <= REVOKE_MARGIN_MS + config.getTimeoutSeconds() * 1000L) throw denied();
         var gate = redis.getRedisson().<String>getBucket(redis.buildKey(PREFIX + "opening:" + handle));
         if (!gate.setIfAbsent("1", Duration.ofSeconds(config.getTimeoutSeconds() + 5L))) {
             throw new BuzzException("请勿重复申请阅读");
@@ -101,10 +124,10 @@ public class FileReaderBiz {
         try {
             FileReaderClient.Created created;
             try {
-                created = client.create(grant, FilePreviewTicketBiz.resolveFilename(file), binding.session(), compact);
+                created = client.create(grant, FilePreviewTicketBiz.resolveFilename(file), binding.session(), compact, hideDownload);
             } catch (IOException e) {
                 checkedFile(binding, verify(binding));
-                return fallback();
+                throw new BuzzException("阅读服务暂不可用，请稍后重试");
             }
             String closeHandle = IdUtil.fastSimpleUUID();
             try {
@@ -119,11 +142,6 @@ public class FileReaderBiz {
         } finally {
             gate.expire(Duration.ofSeconds(2));
         }
-    }
-
-    private FileReaderRetVo fallback() {
-        if (!config.isFallback()) throw new BuzzException("阅读服务暂不可用");
-        return new FileReaderRetVo("kk", null, null);
     }
 
     private RMapCache<String, String> activeReaders() {
@@ -147,14 +165,26 @@ public class FileReaderBiz {
         return true;
     }
 
-    // 即使切回 kk 也继续回收已发出的会话。保留服务地址与凭证直到清理完成。
+    private boolean sessionValid(String session) {
+        try {
+            PreviewGrant grant = JSON.parseObject(redis.getStr(FilePreviewTicketBiz.SESSION_KEY_PREFIX + session), PreviewGrant.class);
+            if (grant == null) return false;
+            checkDiskAccess(grant);
+            return true;
+        } catch (RuntimeException unavailable) {
+            // 无法确认授权时终止该会话，继续检查其他阅读器。
+            return false;
+        }
+    }
+
+    // 回收已发出的会话。保留服务地址与凭证直到清理完成。
     @Scheduled(fixedDelay = 5000)
     public void cleanup() {
         if (!client.configured()) return;
         activeReaders().readAllMap().forEach((handle, raw) -> {
             Active active = JSON.parseObject(raw, Active.class);
             if (active.expiresAt() <= System.currentTimeMillis()
-                    || StrUtil.isBlank(redis.getStr(FilePreviewTicketBiz.SESSION_KEY_PREFIX + active.session()))) {
+                    || !sessionValid(active.session())) {
                 close(handle);
             }
         });

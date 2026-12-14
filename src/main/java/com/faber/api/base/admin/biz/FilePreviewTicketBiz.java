@@ -74,6 +74,15 @@ public class FilePreviewTicketBiz {
     }
 
     public FilePreviewResourceRetVo exchangeTicket(String ticket, boolean offerReader) {
+        return exchangeTicket(ticket, offerReader, null);
+    }
+
+    public FilePreviewResourceRetVo exchangeDiskPreview(String ticket, Integer storeFileId) {
+        if (storeFileId == null) throw new BuzzException("缺少网盘文件编号");
+        return exchangeTicket(ticket, true, storeFileId);
+    }
+
+    private FilePreviewResourceRetVo exchangeTicket(String ticket, boolean offerReader, Integer storeFileId) {
         String normalizedTicket = StrUtil.trim(ticket);
         if (StrUtil.isBlank(normalizedTicket)) {
             throw new BuzzException("预览凭证不能为空");
@@ -94,6 +103,10 @@ public class FilePreviewTicketBiz {
             throw new BuzzException("预览凭证无效或已过期");
         }
 
+        if (storeFileId != null) {
+            grant.setStoreFileId(storeFileId);
+            fileReaderBiz.checkDiskAccess(grant);
+        }
         FileSave fileSave = getFileOrThrow(grant.getFileId());
         String session = IdUtil.fastSimpleUUID();
         long expiresAt = System.currentTimeMillis() + SESSION_TTL_SECONDS * 1000;
@@ -156,6 +169,7 @@ public class FilePreviewTicketBiz {
             throw new BuzzException("当前文件不允许下载");
         }
 
+        if (grant.getStoreFileId() != null) fileReaderBiz.checkDiskAccess(grant);
         return getFileOrThrow(grant.getFileId());
     }
 
@@ -217,6 +231,7 @@ public class FilePreviewTicketBiz {
     @Data
     public static class PreviewGrant {
         private String fileId;
+        private Integer storeFileId;
         private String userId;
         private String tenantId;
         private String watermarkText;

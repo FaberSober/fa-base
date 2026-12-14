@@ -12,10 +12,8 @@ import java.util.Set;
 @Component
 @ConfigurationProperties("fa.file-reader")
 public class FileReaderProperties {
-    private String engine = "kk";
     private Set<String> formats = Set.of("pdf");
     private Set<String> users = Set.of();
-    private boolean fallback = true;
     private String tenant;
     private String source;
     private String endpoint;
