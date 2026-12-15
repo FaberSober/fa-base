@@ -2,6 +2,7 @@ package com.faber.api.base.admin.biz;
 
 import com.alibaba.fastjson2.JSON;
 import com.faber.api.base.admin.entity.FileSave;
+import com.faber.core.constant.FaSetting;
 import com.faber.core.context.BaseContextHandler;
 import com.faber.core.context.TenantContext;
 import com.faber.core.exception.BuzzException;
@@ -29,7 +30,8 @@ class FileReaderBizTest {
     final FaRedisUtils redis = mock(FaRedisUtils.class);
     final org.springframework.beans.factory.ObjectProvider<DiskPreviewAccess> access =
             mock(org.springframework.beans.factory.ObjectProvider.class);
-    final FileReaderBiz biz = new FileReaderBiz(config, new FileReaderClient(config), redis, files, access);
+    final FaSetting faSetting = mock(FaSetting.class);
+    final FileReaderBiz biz = new FileReaderBiz(config, faSetting, new FileReaderClient(config), redis, files, access);
     final FilePreviewTicketBiz.PreviewGrant grant = new FilePreviewTicketBiz.PreviewGrant();
     final FileSave file = new FileSave();
     final Map<String, String> values = new HashMap<>();
@@ -70,6 +72,7 @@ class FileReaderBizTest {
         config.setEndpoint("http://127.0.0.1:" + server.getAddress().getPort());
         config.setOrigin("https://files.example");
         config.setKey(java.util.UUID.randomUUID().toString());
+        when(faSetting.isTenantEnabled()).thenReturn(true);
         config.setTenant("t");
         config.setSource("admin");
         grant.setFileId("f");
@@ -112,6 +115,39 @@ class FileReaderBizTest {
     String offer() {
         values.put("file-preview:session:s", JSON.toJSONString(grant));
         return biz.offer("s", grant, file, System.currentTimeMillis() + 600000);
+    }
+
+    @Test
+    void singleTenantDocxUsesViewerTenantWithoutCreatingBusinessTenant() {
+        when(faSetting.isTenantEnabled()).thenReturn(false);
+        grant.setTenantId(null);
+        file.setExt("docx");
+        file.setOriginalFilename("日报.docx");
+        file.setContentType("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+        config.setFormats(Set.of("docx"));
+        String handle = offer();
+        assertNotNull(handle);
+        assertEquals("viewer", biz.open(handle, false, false).engine());
+        assertEquals("t", JSON.parseObject(body).getString("tenant"));
+        assertNull(TenantContext.getTenantId());
+        assertNull(grant.getTenantId());
+        file.setCrtUser("other");
+        assertNull(offer());
+        assertThrows(BuzzException.class, () -> biz.open(handle, false, false));
+    }
+
+    @Test
+    void rejectMissingOrMismatchedTenantAndStaleHandleAfterModeChange() {
+        grant.setTenantId("other");
+        assertNull(offer());
+        grant.setTenantId(null);
+        assertNull(offer());
+        when(faSetting.isTenantEnabled()).thenReturn(false);
+        String handle = offer();
+        assertNotNull(handle);
+        when(faSetting.isTenantEnabled()).thenReturn(true);
+        assertThrows(BuzzException.class, () -> biz.open(handle, false, false));
+        assertNull(body);
     }
 
     @Test

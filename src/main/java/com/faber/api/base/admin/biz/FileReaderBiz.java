@@ -6,6 +6,7 @@ import com.alibaba.fastjson2.JSON;
 import com.faber.api.base.admin.biz.FilePreviewTicketBiz.PreviewGrant;
 import com.faber.api.base.admin.entity.FileSave;
 import com.faber.api.base.admin.vo.ret.FileReaderRetVo;
+import com.faber.core.constant.FaSetting;
 import com.faber.core.context.BaseContextHandler;
 import com.faber.core.context.TenantContext;
 import com.faber.core.exception.BuzzException;
@@ -20,6 +21,7 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
 @Service
@@ -36,6 +38,7 @@ public class FileReaderBiz {
     private static final String PREFIX = "file-preview:reader:";
     private static final long REVOKE_MARGIN_MS = 30_000;
     private final FileReaderProperties config;
+    private final FaSetting faSetting;
     private final FileReaderClient client;
     private final FaRedisUtils redis;
     private final FileSaveBiz files;
@@ -45,7 +48,11 @@ public class FileReaderBiz {
     record Active(String id, String session, long expiresAt) {}
 
     private boolean enabled(PreviewGrant grant) {
-        return client.configured() && config.getTenant().equals(grant.getTenantId())
+        // 单租户应用没有业务租户上下文，阅读器租户仅用于服务间请求。
+        boolean matches = faSetting.isTenantEnabled()
+                ? StrUtil.isNotBlank(grant.getTenantId()) && grant.getTenantId().equals(config.getTenant())
+                : StrUtil.isBlank(grant.getTenantId());
+        return matches && client.configured()
                 && (config.getUsers().isEmpty() || config.getUsers().contains(grant.getUserId()));
     }
 
@@ -108,7 +115,7 @@ public class FileReaderBiz {
         String user = BaseContextHandler.getUserId();
         String tenant = TenantContext.getTenantId();
         PreviewGrant grant = JSON.parseObject(redis.getStr(FilePreviewTicketBiz.SESSION_KEY_PREFIX + binding.session()), PreviewGrant.class);
-        if (grant == null || !binding.user().equals(grant.getUserId()) || !binding.tenant().equals(grant.getTenantId())
+        if (grant == null || !binding.user().equals(grant.getUserId()) || !Objects.equals(binding.tenant(), grant.getTenantId())
                 || !binding.fileId().equals(grant.getFileId()) || !grant.isDownloadAllowed()
                 || (StrUtil.isNotBlank(user) && !binding.user().equals(user))
                 || (StrUtil.isNotBlank(tenant) && !binding.tenant().equals(tenant))) throw denied();
