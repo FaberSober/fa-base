@@ -40,7 +40,7 @@ class FileReaderBizTest {
     HttpServer server;
     volatile int status = 200;
     volatile int deleteStatus = 204;
-    volatile String body, auth, deleted;
+    volatile String body, auth, deleted, app, tenant;
     volatile String response = "{\"id\":\"0123456789abcdef\",\"entry\":\"/view/0123456789abcdef\"}";
 
     @BeforeEach
@@ -48,6 +48,8 @@ class FileReaderBizTest {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/api/previews", exchange -> {
             try (exchange) {
+                app = exchange.getRequestHeaders().getFirst("X-Viewer-App");
+                tenant = exchange.getRequestHeaders().getFirst("X-Viewer-Tenant");
                 auth = exchange.getRequestHeaders().getFirst("Authorization");
                 if ("DELETE".equals(exchange.getRequestMethod())) {
                     deleted = exchange.getRequestURI().getPath();
@@ -104,6 +106,39 @@ class FileReaderBizTest {
         when(redis.getStr(anyString())).thenAnswer(i -> values.get(i.getArgument(0)));
         doAnswer(i -> values.put(i.getArgument(0), i.getArgument(1))).when(redis)
                 .set(anyString(), anyString(), anyLong(), any(TimeUnit.class));
+    }
+
+    @Test
+    void managedReaderDiscoversFormatsAndRevokesWithinTenant() {
+        config.setAppId("tom");
+        assertNull(offer());
+        config.setAppKey(java.util.UUID.randomUUID().toString());
+        server.createContext("/api/capabilities", exchange -> {
+            try (exchange) {
+                if (!"tom".equals(exchange.getRequestHeaders().getFirst("X-Viewer-App"))
+                        || !("Bearer " + config.getAppKey()).equals(exchange.getRequestHeaders().getFirst("Authorization"))) {
+                    exchange.sendResponseHeaders(403, -1);
+                    return;
+                }
+                exchange.sendResponseHeaders(200, 0);
+                exchange.getResponseBody().write("{\"formats\":[\"zip\"],\"maxBytes\":{\"zip\":512}}".getBytes());
+            }
+        });
+        grant.setTenantId("branch");
+        assertNull(offer());
+        file.setExt("zip");
+        file.setOriginalFilename("资料.zip");
+        file.setContentType("application/zip");
+        assertNull(offer());
+        file.setSize(512L);
+        var result = biz.open(offer(), false, false);
+        assertEquals("tom", app);
+        assertEquals("branch", tenant);
+        assertEquals("branch", JSON.parseObject(body).getString("tenant"));
+        assertEquals("tom", JSON.parseObject(body).getString("source"));
+        tenant = null;
+        assertTrue(biz.close(result.closeHandle()));
+        assertEquals("branch", tenant);
     }
 
     @AfterEach
@@ -358,6 +393,8 @@ class FileReaderBizTest {
         file.setOriginalFilename("报告." + ext);
         file.setContentType("application/octet-stream");
         file.setMd5("a".repeat(32));
+        assertNotNull(offer()); // 旧版未配置 formats 时沿用原 application.yml 的 Office 支持。
+        config.setFormats(Set.of("pdf"));
         assertNull(offer());
         config.setFormats(Set.of(ext));
         assertEquals("viewer", biz.open(offer(), true, false).engine());

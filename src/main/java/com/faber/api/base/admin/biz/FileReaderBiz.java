@@ -45,12 +45,14 @@ public class FileReaderBiz {
     private final ObjectProvider<DiskPreviewAccess> diskAccess;
 
     record Binding(String session, String fileId, String tenant, String user, long expiresAt) {}
-    record Active(String id, String session, long expiresAt) {}
+    record Active(String id, String session, long expiresAt, String tenant) {}
 
     private boolean enabled(PreviewGrant grant) {
         // 单租户应用没有业务租户上下文，阅读器租户仅用于服务间请求。
         boolean matches = faSetting.isTenantEnabled()
-                ? StrUtil.isNotBlank(grant.getTenantId()) && grant.getTenantId().equals(config.getTenant())
+                ? StrUtil.isNotBlank(grant.getTenantId()) && (client.managed()
+                    ? grant.getTenantId().matches("[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}")
+                    : grant.getTenantId().equals(config.getTenant()))
                 : StrUtil.isBlank(grant.getTenantId());
         return matches && client.configured()
                 && (config.getUsers().isEmpty() || config.getUsers().contains(grant.getUserId()));
@@ -84,14 +86,16 @@ public class FileReaderBiz {
 
     private boolean supported(FileSave file, String mark) {
         String ext = StrUtil.nullToEmpty(file.getExt()).toLowerCase(Locale.ROOT);
+        if (ext.isEmpty() || config.getFormats() != null && !config.getFormats().contains(ext)
+                || !FilePreviewTicketBiz.resolveFilename(file).toLowerCase(Locale.ROOT).endsWith("." + ext)
+                || file.getSize() == null || file.getSize() <= 0
+                || StrUtil.isBlank(mark) || !mark.matches("[^\\p{Cntrl}]{1,32}")) return false;
+        if (client.managed()) return client.supports(ext, file.getSize());
         String mime = MIME_TYPES.get(ext);
         // 部分存储只记录二进制流，Office 文件内容仍由 Viewer 取件后校验。
         boolean binaryOffice = !"pdf".equals(ext) && "application/octet-stream".equalsIgnoreCase(file.getContentType());
-        return mime != null && config.getFormats().contains(ext)
-                && (mime.equalsIgnoreCase(file.getContentType()) || binaryOffice)
-                && FilePreviewTicketBiz.resolveFilename(file).toLowerCase(Locale.ROOT).endsWith("." + ext)
-                && file.getSize() != null && file.getSize() > 0 && file.getSize() <= 8L * 1024 * 1024
-                && StrUtil.isNotBlank(mark) && mark.matches("[^\\p{Cntrl}]{1,32}");
+        return mime != null && (mime.equalsIgnoreCase(file.getContentType()) || binaryOffice)
+                && file.getSize() <= 8L * 1024 * 1024;
     }
 
     String offer(String session, PreviewGrant grant, FileSave file, long expiresAt) {
@@ -151,12 +155,12 @@ public class FileReaderBiz {
             }
             String closeHandle = IdUtil.fastSimpleUUID();
             try {
-                var active = new Active(created.id(), binding.session(), binding.expiresAt() - REVOKE_MARGIN_MS);
+                var active = new Active(created.id(), binding.session(), binding.expiresAt() - REVOKE_MARGIN_MS, binding.tenant());
                 activeReaders().put(closeHandle, JSON.toJSONString(active), 15, TimeUnit.MINUTES);
                 checkedFile(binding, verify(binding));
                 return new FileReaderRetVo("viewer", created.entry(), closeHandle);
             } catch (RuntimeException e) {
-                client.revoke(created.id());
+                client.revoke(created.id(), binding.tenant());
                 throw e;
             }
         } finally {
@@ -165,7 +169,7 @@ public class FileReaderBiz {
     }
 
     private RMapCache<String, String> activeReaders() {
-        return redis.getRedisson().getMapCache(redis.buildKey(PREFIX + "active:" + config.getTenant() + ":" + config.getEndpoint()));
+        return redis.getRedisson().getMapCache(redis.buildKey(PREFIX + "active:" + (client.managed() ? "app:" + config.getAppId() : config.getTenant()) + ":" + config.getEndpoint()));
     }
 
     public boolean close(String handle) {
@@ -174,10 +178,10 @@ public class FileReaderBiz {
         String raw = readers.get(handle);
         if (raw == null) return true;
         Active active = JSON.parseObject(raw, Active.class);
-        if (!client.revoke(active.id())) {
+        if (!client.revoke(active.id(), active.tenant())) {
             // 保留最初的 TTL，服务长期离线时不无限续期。
             if (active.expiresAt() > System.currentTimeMillis()) {
-                readers.replace(handle, raw, JSON.toJSONString(new Active(active.id(), active.session(), 0)));
+                readers.replace(handle, raw, JSON.toJSONString(new Active(active.id(), active.session(), 0, active.tenant())));
             }
             return false;
         }

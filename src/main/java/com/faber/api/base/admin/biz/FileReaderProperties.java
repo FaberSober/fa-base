@@ -12,7 +12,9 @@ import java.util.Set;
 @Component
 @ConfigurationProperties("fa.file-reader")
 public class FileReaderProperties {
-    private Set<String> formats = Set.of("pdf");
+    private Set<String> formats;
+    private String appId;
+    private String appKey;
     private String excelMode = "table";
     private Set<String> users = Set.of();
     private String tenant;

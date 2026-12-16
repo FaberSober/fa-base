@@ -36,17 +36,56 @@ class FileReaderClient {
         }
     }
 
-    boolean configured() {
-        return origin(config.getEndpoint()) && origin(config.getOrigin())
-                && StrUtil.isAllNotBlank(config.getTenant(), config.getSource(), config.getKey())
-                && config.getKey().getBytes(StandardCharsets.UTF_8).length >= 32
-                && config.getKey().matches("[!-~]+") && config.getTimeoutSeconds() > 0;
+    boolean managed() {
+        return StrUtil.isNotBlank(config.getAppId()) || StrUtil.isNotBlank(config.getAppKey());
     }
 
-    private HttpRequest.Builder request(String path, int timeout) {
-        return HttpRequest.newBuilder(URI.create(config.getEndpoint() + "/api/previews" + path))
+    boolean configured() {
+        String key = managed() ? config.getAppKey() : config.getKey();
+        return origin(config.getEndpoint()) && origin(config.getOrigin())
+                && (managed() ? StrUtil.nullToEmpty(config.getAppId()).matches("[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}")
+                              : StrUtil.isAllNotBlank(config.getTenant(), config.getSource()))
+                && key != null && key.getBytes(StandardCharsets.UTF_8).length >= 32
+                && key.matches("[!-~]+") && config.getTimeoutSeconds() > 0;
+    }
+
+    private HttpRequest.Builder request(String path, int timeout, String tenant) {
+        var builder = HttpRequest.newBuilder(URI.create(config.getEndpoint() + "/api/" + path))
                 .timeout(Duration.ofSeconds(timeout))
-                .header("Authorization", "Bearer " + config.getKey());
+                .header("Authorization", "Bearer " + (managed() ? config.getAppKey() : config.getKey()));
+        if (managed()) {
+            builder.header("X-Viewer-App", config.getAppId());
+            if (StrUtil.isNotBlank(tenant)) builder.header("X-Viewer-Tenant", tenant);
+        }
+        return builder;
+    }
+
+    private Map<String, Long> limits = Map.of();
+    private long refreshAt;
+
+    // 能力按应用获取，失败短暂退避。创建时阅读器仍会重新检查权限和文件内容。
+    synchronized boolean supports(String ext, long size) {
+        if (System.currentTimeMillis() >= refreshAt) {
+            limits = Map.of();
+            refreshAt = System.currentTimeMillis() + 5000;
+            try {
+                var response = http.send(request("capabilities", 3, null).GET().build(), HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() != 200) return false;
+                var data = JSON.parseObject(response.body());
+                var sizes = data.getJSONObject("maxBytes");
+                Map<String, Long> result = new HashMap<>();
+                for (String format : data.getJSONArray("formats").toJavaList(String.class)) {
+                    result.put(format, sizes.getLongValue(format));
+                }
+                limits = result;
+                refreshAt = System.currentTimeMillis() + 60000;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (IOException | RuntimeException ignored) {
+                // 无法获取有效的能力清单时不签发阅读器入口。
+            }
+        }
+        return size <= limits.getOrDefault(ext, 0L);
     }
 
     Created create(FilePreviewTicketBiz.PreviewGrant grant, FileSave file, String session, boolean compact, boolean hideDownload) throws IOException {
@@ -57,7 +96,8 @@ class FileReaderClient {
             viewer.put("excelMode", !hideDownload && grant.isDownloadAllowed()
                     && "table".equals(config.getExcelMode()) ? "table" : "pdf");
         }
-        Map<String, Object> body = new HashMap<>(Map.of("source", config.getSource(), "tenant", config.getTenant(),
+        String tenant = managed() ? StrUtil.nullToEmpty(grant.getTenantId()) : config.getTenant();
+        Map<String, Object> body = new HashMap<>(Map.of("source", managed() ? config.getAppId() : config.getSource(), "tenant", tenant,
                 "fileId", grant.getFileId(), "name", FilePreviewTicketBiz.resolveFilename(file),
                 "url", config.getOrigin() + FilePreviewTicketBiz.PREVIEW_FILE_PATH + session,
                 "permissions", Map.of("allowOriginal", true, "allowDownload", grant.isDownloadAllowed() && !hideDownload),
@@ -70,7 +110,7 @@ class FileReaderClient {
             var revision = file.getUpdTime() != null ? file.getUpdTime() : file.getCrtTime();
             if (revision != null) body.put("version", String.valueOf(revision.getTime()));
         }
-        var post = request("", config.getTimeoutSeconds()).header("Content-Type", "application/json")
+        var post = request("previews", config.getTimeoutSeconds(), tenant).header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(JSON.toJSONString(body))).build();
         try {
             var response = http.send(post, HttpResponse.BodyHandlers.ofString());
@@ -94,9 +134,9 @@ class FileReaderClient {
         }
     }
 
-    boolean revoke(String id) {
+    boolean revoke(String id, String tenant) {
         try {
-            var delete = request("/" + id, 3).DELETE().build();
+            var delete = request("previews/" + id, 3, tenant).DELETE().build();
             return http.send(delete, HttpResponse.BodyHandlers.discarding()).statusCode() == 204;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
