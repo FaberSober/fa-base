@@ -246,7 +246,10 @@ class FilePreviewPdfTest {
         verify(biz.fileReaderBiz).offer(anyString(), any(), any(), anyLong());
         var controller = new FileSaveController();
         ReflectionTestUtils.setField(controller, "filePreviewTicketBiz", biz);
-        standaloneSetup(controller).build().perform(get(external.getPreviewUrl()))
-                .andExpect(status().isOk()).andExpect(content().bytes(PreviewSamples.resource("sample.pdf").getContentAsByteArray()));
+        var mvc = standaloneSetup(controller).build();
+        var expected = PreviewSamples.resource("sample.pdf").getContentAsByteArray();
+        assertTrue(external.isDownloadAllowed());
+        mvc.perform(get(external.getPreviewUrl())).andExpect(status().isOk()).andExpect(content().bytes(expected));
+        mvc.perform(get(external.getDownloadUrl())).andExpect(status().isOk()).andExpect(content().bytes(expected));
     }
 }

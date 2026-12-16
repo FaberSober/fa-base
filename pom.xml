@@ -95,14 +95,4 @@
         </dependency>
     </dependencies>
 
-    <build>
-        <testResources>
-            <testResource><directory>src/test/resources</directory></testResource>
-            <testResource>
-                <directory>${project.basedir}/../frontend/apps/admin/public/file/preview</directory>
-                <targetPath>preview-samples</targetPath>
-                <filtering>false</filtering>
-            </testResource>
-        </testResources>
-    </build>
 </project>
