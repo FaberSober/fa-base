@@ -20,7 +20,7 @@ public class GotenbergClient {
     private final RestClient client;
     private final String endpoint;
 
-    public GotenbergClient(@Value("${fa.gotenberg.url:${VIEWER_GOTENBERG:}}") String endpoint) {
+    public GotenbergClient(@Value("${fa.gotenberg.url:}") String endpoint) {
         this.endpoint = endpoint;
         var factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(5000);

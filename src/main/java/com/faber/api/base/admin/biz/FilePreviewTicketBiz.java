@@ -116,7 +116,7 @@ public class FilePreviewTicketBiz {
 
     public FilePreviewResourceRetVo exchangeDiskPreview(String ticket, Integer storeFileId) {
         if (storeFileId == null) throw new BuzzException("缺少网盘文件编号");
-        return exchangeTicket(ticket, ReaderMode.COMPATIBLE, storeFileId);
+        return exchangeTicket(ticket, ReaderMode.EMBEDDED_FIRST, storeFileId);
     }
 
     private FilePreviewResourceRetVo exchangeTicket(String ticket, ReaderMode mode, Integer storeFileId) {

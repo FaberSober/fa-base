@@ -74,6 +74,10 @@ class FilePreviewPdfTest {
         var embedded = biz.exchangeEmbeddedTicket("once");
         assertNotNull(embedded.getPdfSession());
         verifyNoInteractions(biz.fileReaderBiz);
+        var disk = biz.exchangeDiskPreview("once", 8);
+        assertNotNull(disk.getPdfSession());
+        verify(biz.fileReaderBiz).checkDiskAccess(argThat(g -> Integer.valueOf(8).equals(g.getStoreFileId())));
+        verifyNoMoreInteractions(biz.fileReaderBiz);
         var resource = biz.exchangeTicket("once", true);
         assertNull(resource.getReaderHandle());
         assertNotNull(resource.getPdfSession());
