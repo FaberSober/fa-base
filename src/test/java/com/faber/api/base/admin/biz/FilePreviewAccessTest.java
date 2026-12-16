@@ -33,6 +33,7 @@ class FilePreviewAccessTest {
         FilePreviewTicketBiz biz = createBiz();
         FilePreviewTicketBiz.PreviewGrant grant = new FilePreviewTicketBiz.PreviewGrant();
         grant.setFileId("file-1");
+        grant.setUserId("u");
         grant.setDownloadAllowed(true);
         when(biz.faRedisUtils.getStr("file-preview:session:valid-session")).thenReturn(JSON.toJSONString(grant));
         FileSave file = file();
@@ -66,6 +67,7 @@ class FilePreviewAccessTest {
         assertThrows(BuzzException.class, () -> biz.thumbnailBySession("expired-session"));
         FilePreviewTicketBiz.PreviewGrant grant = new FilePreviewTicketBiz.PreviewGrant();
         grant.setFileId("file-1");
+        grant.setUserId("u");
         grant.setDownloadAllowed(false);
         when(biz.faRedisUtils.getStr("file-preview:session:preview-only")).thenReturn(JSON.toJSONString(grant));
         assertThrows(BuzzException.class, () -> biz.downloadFileBySession("preview-only"));
@@ -83,6 +85,7 @@ class FilePreviewAccessTest {
         when(redisson.<String>getBucket("redis-ticket-key")).thenReturn(bucket);
         FilePreviewTicketBiz.PreviewGrant grant = new FilePreviewTicketBiz.PreviewGrant();
         grant.setFileId("file-1");
+        grant.setUserId("u");
         grant.setDownloadAllowed(true);
         when(bucket.getAndDelete()).thenReturn(JSON.toJSONString(grant), null);
         when(biz.fileSaveBiz.getById("file-1")).thenReturn(file());
@@ -102,6 +105,7 @@ class FilePreviewAccessTest {
         FilePreviewTicketBiz biz = createBiz();
         FilePreviewTicketBiz.PreviewGrant grant = new FilePreviewTicketBiz.PreviewGrant();
         grant.setFileId("file-1");
+        grant.setUserId("u");
         grant.setDownloadAllowed(false);
         when(biz.faRedisUtils.getStr("file-preview:session:thumbnail")).thenReturn(JSON.toJSONString(grant));
         when(biz.fileSaveBiz.getById("file-1")).thenReturn(file());
@@ -152,6 +156,7 @@ class FilePreviewAccessTest {
 
     private FilePreviewTicketBiz createBiz() {
         FilePreviewTicketBiz biz = new FilePreviewTicketBiz();
+        biz.readerProperties = new FileReaderProperties();
         biz.faRedisUtils = mock(FaRedisUtils.class);
         biz.fileSaveBiz = mock(FileSaveBiz.class);
         return biz;
@@ -160,6 +165,7 @@ class FilePreviewAccessTest {
     private FileSave file() {
         FileSave file = new FileSave();
         file.setId("file-1");
+        file.setCrtUser("u");
         file.setOriginalFilename("document.txt");
         file.setPlatform("qiniu-1");
         return file;

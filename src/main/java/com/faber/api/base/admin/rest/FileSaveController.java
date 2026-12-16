@@ -8,8 +8,6 @@ import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.faber.core.annotation.FaFileAccess;
 import com.faber.api.base.admin.biz.FileSaveBiz;
 import com.faber.api.base.admin.service.PreviewArchive;
-import com.faber.api.base.admin.biz.FileReaderBiz;
-import com.faber.api.base.admin.vo.ret.FileReaderRetVo;
 import com.faber.core.annotation.FaNoLog;
 import com.faber.api.base.icon.IconImage;
 import com.faber.api.base.admin.biz.FilePreviewTicketBiz;
@@ -32,6 +30,8 @@ import com.faber.core.vo.msg.Ret;
 import com.faber.core.web.rest.BaseController;
 
 import org.springframework.http.MediaType;
+import org.springframework.http.MediaTypeFactory;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.*;
@@ -47,7 +47,6 @@ import jakarta.validation.Valid;
 @RequestMapping("/api/base/admin/fileSave")
 public class FileSaveController extends BaseController<FileSaveBiz, FileSave, String> {
 
-    @Resource FileReaderBiz fileReaderBiz;
     @Resource ConfigSysService configSysService;
     @Resource FilePreviewTicketBiz filePreviewTicketBiz;
 
@@ -64,42 +63,30 @@ public class FileSaveController extends BaseController<FileSaveBiz, FileSave, St
     @ResponseBody
     @IgnoreUserToken
     @LogNoRet
-    public Ret<FilePreviewResourceRetVo> exchangePreviewTicket(@Valid @RequestBody FilePreviewExchangeReqVo reqVo,
-            @RequestHeader(value = "X-Preview-Mode", required = false) String mode) {
-        if ("local".equals(mode) || "standalone".equals(mode)) {
-            return ok(filePreviewTicketBiz.exchangeModeTicket(reqVo.getTicket(), mode));
-        }
-        if ("embedded".equals(mode)) return ok(filePreviewTicketBiz.exchangeEmbeddedTicket(reqVo.getTicket()));
-        return ok(filePreviewTicketBiz.exchangeTicket(reqVo.getTicket(), true));
+    public Ret<FilePreviewResourceRetVo> exchangePreviewTicket(@Valid @RequestBody FilePreviewExchangeReqVo reqVo) {
+        return ok(filePreviewTicketBiz.exchangeTicket(reqVo.getTicket()));
+    }
+
+    /** 仅供公开演示文件回源和下载，不接受业务附件 ID。 */
+    @GetMapping("/previewSample/{key}")
+    @IgnoreUserToken
+    @FaNoLog
+    @LogNoRet
+    public ResponseEntity<ClassPathResource> publicSample(@PathVariable("key") String key) {
+        var resource = filePreviewTicketBiz.publicSample(key);
+        if (resource == null || !resource.exists()) return ResponseEntity.notFound().build();
+        return ResponseEntity.ok()
+                .contentType(MediaTypeFactory.getMediaType(key).orElse(MediaType.APPLICATION_OCTET_STREAM))
+                .header("X-Content-Type-Options", "nosniff")
+                .body(resource);
     }
 
     @PostMapping("/previewSample")
     @ResponseBody
     @FaNoLog
     @LogNoRet
-    public Ret<FilePreviewResourceRetVo> previewSample(@RequestParam("key") String key,
-            @RequestHeader("X-Preview-Mode") String mode) {
-        return ok(filePreviewTicketBiz.previewSample(key, mode));
-    }
-
-    @PostMapping("/openReader")
-    @ResponseBody
-    @IgnoreUserToken
-    @FaNoLog
-    @LogNoRet
-    public Ret<FileReaderRetVo> openReader(@RequestHeader("X-Reader-Handle") String handle,
-                                           @RequestParam(defaultValue = "false") boolean compact,
-                                           @RequestParam(defaultValue = "false") boolean hideDownload) {
-        return ok(fileReaderBiz.open(handle, compact, hideDownload));
-    }
-
-    @PostMapping("/closeReader")
-    @ResponseBody
-    @IgnoreUserToken
-    @FaNoLog
-    @LogNoRet
-    public Ret<Boolean> closeReader(@RequestHeader("X-Reader-Handle") String handle) {
-        return ok(fileReaderBiz.close(handle));
+    public Ret<FilePreviewResourceRetVo> previewSample(@RequestParam("key") String key) {
+        return ok(filePreviewTicketBiz.previewSample(key));
     }
 
     @GetMapping("/getPreviewArchive")

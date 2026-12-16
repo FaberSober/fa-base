@@ -7,6 +7,7 @@ import com.faber.core.enums.ConfigSysQiniuAccessTypeEnum;
 import com.faber.core.enums.ConfigSysStorageActiveEnum;
 import com.faber.core.exception.BuzzException;
 import com.faber.core.service.ConfigSysService;
+import com.faber.core.utils.FaFileUtils;
 import com.faber.core.vo.config.FaConfig;
 import com.qiniu.util.Auth;
 import org.junit.jupiter.api.AfterEach;
@@ -190,7 +191,7 @@ class FileSaveAccessTest {
     }
 
     @Test
-    void internalUrlsPreservePublicRemoteAndLocalPathSemantics() {
+    void internalUrlsPreservePublicRemoteAndLocalPathSemantics(@org.junit.jupiter.api.io.TempDir File directory) {
         config.setQiniuAccessType(ConfigSysQiniuAccessTypeEnum.PUBLIC);
         assertEquals(file.getUrl(), biz.getFileUrl("file-1"));
         assertEquals(file.getUrl(), biz.getFileFullPath("file-1"));
@@ -204,8 +205,13 @@ class FileSaveAccessTest {
         biz.fileStorageService = mock(FileStorageService.class);
         LocalPlusFileStorage local = mock(LocalPlusFileStorage.class);
         when(biz.fileStorageService.getFileStorage("local-plus-1")).thenReturn(local);
-        when(local.getAbsolutePath(file.getUrl())).thenReturn("/tmp/stored/document.txt");
-        assertEquals("/tmp/stored/document.txt", biz.getFileFullPath("file-1"));
+        File stored = new File(directory, "stored/document.txt");
+        when(local.getAbsolutePath(file.getFilename())).thenReturn(new File(directory, file.getFilename()).getAbsolutePath());
+        when(local.getAbsolutePath(file.getUrl())).thenReturn(stored.getAbsolutePath());
+        try (MockedStatic<FaFileUtils> paths = mockStatic(FaFileUtils.class)) {
+            paths.when(FaFileUtils::getAbsolutePath).thenReturn(directory.getAbsolutePath());
+            assertEquals(stored.getAbsolutePath(), biz.getFileFullPath("file-1"));
+        }
     }
 
     @Test

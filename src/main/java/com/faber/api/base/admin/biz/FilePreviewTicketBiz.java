@@ -19,6 +19,8 @@ import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -48,7 +50,7 @@ public class FilePreviewTicketBiz {
     static final String PREVIEW_FILE_PATH = "/api/base/admin/fileSave/getPreviewFile/";
 
     @Resource FaRedisUtils faRedisUtils;
-    @Resource FileReaderBiz fileReaderBiz;
+    @Resource ObjectProvider<DiskPreviewAccess> diskAccess;
     @Resource FileSaveBiz fileSaveBiz;
     @Resource PreviewPdfService previewPdfService;
     @Resource FileReaderProperties readerProperties;
@@ -90,8 +92,7 @@ public class FilePreviewTicketBiz {
         PreviewGrant grant = grantFor(IdUtil.fastSimpleUUID());
         grant.setWordName(filename);
         grant.setWordSize((long) bytes.length);
-        FilePreviewResourceRetVo resource = createResource(grant, grant.wordFile(), ReaderMode.COMPATIBLE);
-        if (resource.getReaderHandle() == null && resource.getPdfSession() == null) throw new BuzzException("阅读服务未配置或当前用户无权预览");
+        FilePreviewResourceRetVo resource = createResource(grant, grant.wordFile());
         faRedisUtils.set(wordKey(grant), Base64.getEncoder().encodeToString(bytes), SESSION_TTL_SECONDS, TimeUnit.SECONDS);
         return resource;
     }
@@ -101,48 +102,48 @@ public class FilePreviewTicketBiz {
     }
 
     public FilePreviewResourceRetVo exchangeTicket(String ticket) {
-        return exchangeTicket(ticket, false);
+        return exchangeTicket(ticket, null);
     }
 
-    public FilePreviewResourceRetVo exchangeTicket(String ticket, boolean offerReader) {
-        return exchangeTicket(ticket, offerReader ? ReaderMode.COMPATIBLE : ReaderMode.NONE, null);
+    public ClassPathResource publicSample(String key) {
+        return PreviewSamples.contains(key) ? PreviewSamples.resource(key) : null;
     }
 
-    private enum ReaderMode { NONE, COMPATIBLE, EMBEDDED_FIRST, LOCAL, STANDALONE }
-
-    private ReaderMode explicitMode(String mode) {
-        return switch (mode) {
-            case "local" -> ReaderMode.LOCAL;
-            case "standalone" -> ReaderMode.STANDALONE;
-            default -> throw new BuzzException("预览模式无效");
-        };
-    }
-
-    public FilePreviewResourceRetVo previewSample(String key, String mode) {
+    public FilePreviewResourceRetVo previewSample(String key) {
         PreviewGrant grant = grantFor(IdUtil.fastSimpleUUID());
         grant.setSampleKey(key);
-        return createResource(grant, PreviewSamples.file(grant), explicitMode(mode));
-    }
-
-    public FilePreviewResourceRetVo exchangeModeTicket(String ticket, String mode) {
-        return exchangeTicket(ticket, explicitMode(mode), null);
-    }
-
-    public FilePreviewResourceRetVo exchangeEmbeddedTicket(String ticket) {
-        return exchangeTicket(ticket, ReaderMode.EMBEDDED_FIRST, null);
+        return createResource(grant, PreviewSamples.file(grant));
     }
 
     public FilePreviewResourceRetVo exchangeDiskPreview(String ticket, Integer storeFileId) {
-        return exchangeDiskPreview(ticket, storeFileId, null);
-    }
-
-    public FilePreviewResourceRetVo exchangeDiskPreview(String ticket, Integer storeFileId, String mode) {
         if (storeFileId == null) throw new BuzzException("缺少网盘文件编号");
-        ReaderMode selected = mode == null || "embedded".equals(mode) ? ReaderMode.EMBEDDED_FIRST : explicitMode(mode);
-        return exchangeTicket(ticket, selected, storeFileId);
+        return exchangeTicket(ticket, storeFileId);
     }
 
-    private FilePreviewResourceRetVo exchangeTicket(String ticket, ReaderMode mode, Integer storeFileId) {
+    // 回源时可以没有登录上下文，但不能使用其他用户或租户的凭证。
+    private void checkGrant(PreviewGrant grant) {
+        String user = BaseContextHandler.getUserId();
+        String tenant = TenantContext.getTenantId();
+        if (grant == null || StrUtil.isBlank(grant.getUserId()) || StrUtil.isBlank(grant.getFileId())
+                || (StrUtil.isNotBlank(user) && !user.equals(grant.getUserId()))
+                || (StrUtil.isNotBlank(tenant) && !tenant.equals(grant.getTenantId()))
+                || (!readerProperties.getUsers().isEmpty() && !readerProperties.getUsers().contains(grant.getUserId()))) {
+            throw new BuzzException("无权访问当前预览文件");
+        }
+        if (grant.getStoreFileId() == null) return;
+        DiskPreviewAccess access = diskAccess.getIfAvailable();
+        if (access == null) throw new BuzzException("无权访问网盘文件");
+        try {
+            BaseContextHandler.setUserId(grant.getUserId());
+            TenantContext.setTenantId(grant.getTenantId());
+            access.checkPreviewAccess(grant.getStoreFileId(), grant.getFileId());
+        } finally {
+            TenantContext.setTenantId(tenant);
+            BaseContextHandler.setUserId(user);
+        }
+    }
+
+    private FilePreviewResourceRetVo exchangeTicket(String ticket, Integer storeFileId) {
         String normalizedTicket = StrUtil.trim(ticket);
         if (StrUtil.isBlank(normalizedTicket)) {
             throw new BuzzException("预览凭证不能为空");
@@ -163,18 +164,18 @@ public class FilePreviewTicketBiz {
             throw new BuzzException("预览凭证无效或已过期");
         }
 
-        if (storeFileId != null) {
-            grant.setStoreFileId(storeFileId);
-            fileReaderBiz.checkDiskAccess(grant);
-        }
-        return createResource(grant, getFileOrThrow(grant.getFileId()), mode);
+        if (grant == null) throw new BuzzException("预览凭证无效或已过期");
+        if (storeFileId != null) grant.setStoreFileId(storeFileId);
+        return createResource(grant, getFileOrThrow(grant.getFileId()));
     }
 
-    private FilePreviewResourceRetVo createResource(PreviewGrant grant, FileSave fileSave, ReaderMode mode) {
+    private FilePreviewResourceRetVo createResource(PreviewGrant grant, FileSave fileSave) {
         String session = IdUtil.fastSimpleUUID();
         long expiresAt = System.currentTimeMillis() + SESSION_TTL_SECONDS * 1000;
         String ext = StrUtil.nullToEmpty(fileSave.getExt()).toLowerCase(Locale.ROOT);
-        boolean allowed = mode != ReaderMode.NONE && mode != ReaderMode.STANDALONE && canPreview(grant, fileSave);
+        checkGrant(grant);
+        checkAccess(grant, fileSave);
+        boolean allowed = canConvert(fileSave);
         grant.setPdfEnabled(allowed && PreviewPdfService.supports(ext));
         boolean interactive = PreviewArchive.sheet(ext) && (!PreviewPdfService.supports(ext)
                 || "table".equals(readerProperties.getExcelMode()));
@@ -192,25 +193,24 @@ public class FilePreviewTicketBiz {
         if (grant.getEmbeddedExt() != null) result.setEmbeddedSession(session);
         result.setThumbnailUrl("/api/base/admin/fileSave/getPreviewThumbnail/" + session);
         result.setExpiresAt(expiresAt);
-        // 新管理端已有内嵌入口时无需探测独立服务。旧客户端仍可获取 readerHandle。
-        if (mode == ReaderMode.STANDALONE) result.setReaderConfigured(readerProperties.configured());
-        if (mode == ReaderMode.STANDALONE || mode == ReaderMode.COMPATIBLE || (mode == ReaderMode.EMBEDDED_FIRST
-                && !grant.isPdfEnabled() && grant.getEmbeddedExt() == null)) {
-            result.setReaderHandle(fileReaderBiz.offer(session, grant, fileSave, expiresAt));
-        }
         result.setDownloadUrl("/api/base/admin/fileSave/getPreviewDownload/" + session);
         result.setDownloadAllowed(grant.isDownloadAllowed());
         result.setWatermarkText(grant.getWatermarkText());
         return result;
     }
 
-    private boolean canPreview(PreviewGrant grant, FileSave file) {
+    private void checkAccess(PreviewGrant grant, FileSave file) {
         String ext = StrUtil.nullToEmpty(file.getExt()).toLowerCase(Locale.ROOT);
-        return grant.isDownloadAllowed()
-                && StrUtil.isNotBlank(grant.getUserId()) && Objects.equals(grant.getFileId(), file.getId())
-                && (grant.getStoreFileId() != null || grant.getUserId().equals(file.getCrtUser()))
-                && (readerProperties.getUsers().isEmpty() || readerProperties.getUsers().contains(grant.getUserId()))
-                && (readerProperties.getFormats() == null || readerProperties.getFormats().contains(ext))
+        if (!grant.isDownloadAllowed() || !Objects.equals(grant.getFileId(), file.getId())
+                || (grant.getStoreFileId() == null && !grant.getUserId().equals(file.getCrtUser()))
+                || (readerProperties.getFormats() != null && !readerProperties.getFormats().contains(ext))) {
+            throw new BuzzException("无权预览当前文件");
+        }
+    }
+
+    private boolean canConvert(FileSave file) {
+        String ext = StrUtil.nullToEmpty(file.getExt()).toLowerCase(Locale.ROOT);
+        return !ext.isEmpty()
                 && resolveFilename(file).toLowerCase(Locale.ROOT).endsWith("." + ext)
                 && file.getSize() != null && file.getSize() > 0 && file.getSize() <= PreviewPdfService.LIMIT;
     }
@@ -262,7 +262,8 @@ public class FilePreviewTicketBiz {
     }
 
     private byte[] readSource(PreviewGrant grant, FileSave file) throws IOException {
-        if (!canPreview(grant, file)) throw new BuzzException("当前文件不支持预览或无权访问");
+        checkAccess(grant, file);
+        if (!canConvert(file)) throw new BuzzException("当前文件不支持预览或无权访问");
         byte[] source;
         if (grant.getSampleKey() != null) {
             try (var input = PreviewSamples.resource(grant.getSampleKey()).getInputStream()) {
@@ -291,10 +292,7 @@ public class FilePreviewTicketBiz {
     private PreviewGrant authorizedGrant(String session) {
         PreviewGrant grant = sessionGrant(session, true);
         String user = BaseContextHandler.getUserId();
-        if (StrUtil.isBlank(user)
-                || !user.equals(grant.getUserId()) || StrUtil.isBlank(grant.getFileId())
-                || !Objects.equals(TenantContext.getTenantId(), grant.getTenantId())
-                || (!readerProperties.getUsers().isEmpty() && !readerProperties.getUsers().contains(user))) {
+        if (StrUtil.isBlank(user) || !Objects.equals(TenantContext.getTenantId(), grant.getTenantId())) {
             throw new BuzzException("无权访问当前预览文件");
         }
         return grant;
@@ -337,12 +335,11 @@ public class FilePreviewTicketBiz {
             throw new BuzzException("预览会话无效或已过期");
         }
 
-        if (grant == null) throw new BuzzException("预览会话无效或已过期");
+        checkGrant(grant);
         if (requireDownloadPermission && !grant.isDownloadAllowed()) {
             throw new BuzzException("当前文件不允许下载");
         }
 
-        if (grant.getStoreFileId() != null) fileReaderBiz.checkDiskAccess(grant);
         return grant;
     }
 
@@ -372,6 +369,7 @@ public class FilePreviewTicketBiz {
             return;
         }
         FileSave fileSave = getFileOrThrow(grant.getFileId());
+        checkAccess(grant, fileSave);
         File file = fileSaveBiz.getFileObj(fileSave);
         boolean temporaryFile = !isLocalFile(fileSave);
         try {

@@ -32,10 +32,13 @@ class FilePreviewPdfTest {
     private final byte[] pdf = "%PDF-example".getBytes();
     private final String key = FilePreviewTicketBiz.SESSION_KEY_PREFIX + "test";
 
+    private final DiskPreviewAccess access = mock(DiskPreviewAccess.class);
+
     @BeforeEach void setup(@TempDir Path dir) throws Exception {
         BaseContextHandler.setUserId("u");
         TenantContext.setTenantId("t");
-        biz.fileReaderBiz = mock(FileReaderBiz.class);
+        biz.diskAccess = mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(biz.diskAccess.getIfAvailable()).thenReturn(access);
         biz.fileSaveBiz = mock(FileSaveBiz.class);
         biz.faRedisUtils = mock(FaRedisUtils.class);
         biz.readerProperties = new FileReaderProperties();
@@ -71,35 +74,26 @@ class FilePreviewPdfTest {
         when(redisson.<String>getBucket("once")).thenReturn(bucket);
         grant.setPdfEnabled(false);
         when(bucket.getAndDelete()).thenReturn(JSON.toJSONString(grant));
-        var embedded = biz.exchangeEmbeddedTicket("once");
-        assertNotNull(embedded.getPdfSession());
-        verifyNoInteractions(biz.fileReaderBiz);
-        assertNotNull(biz.exchangeModeTicket("once", "local").getPdfSession());
-        verifyNoInteractions(biz.fileReaderBiz);
         var disk = biz.exchangeDiskPreview("once", 8);
         assertNotNull(disk.getPdfSession());
-        verify(biz.fileReaderBiz).checkDiskAccess(argThat(g -> Integer.valueOf(8).equals(g.getStoreFileId())));
-        verifyNoMoreInteractions(biz.fileReaderBiz);
-        var resource = biz.exchangeTicket("once", true);
-        assertNull(resource.getReaderHandle());
+        verify(access).checkPreviewAccess(8, "f");
+        var resource = biz.exchangeTicket("once");
         assertNotNull(resource.getPdfSession());
         assertEquals(FilePreviewTicketBiz.PREVIEW_FILE_PATH + resource.getPdfSession(), resource.getPreviewUrl());
-        assertNull(biz.exchangeTicket("once", false).getPdfSession());
         biz.readerProperties.setFormats(Set.of("docx"));
-        assertNull(biz.exchangeTicket("once", true).getPdfSession());
+        assertThrows(BuzzException.class, () -> biz.exchangeTicket("once"));
         biz.readerProperties.setFormats(Set.of("zip", "xlsx"));
         file.setExt("zip");
         file.setOriginalFilename("files.zip");
-        var archive = biz.exchangeEmbeddedTicket("once");
+        var archive = biz.exchangeTicket("once");
         assertNotNull(archive.getEmbeddedSession());
         assertNull(archive.getPdfSession());
-        assertNull(biz.exchangeTicket("once", false).getEmbeddedSession());
         file.setExt("xlsx");
         file.setOriginalFilename("book.xlsx");
-        assertNotNull(biz.exchangeEmbeddedTicket("once").getEmbeddedSession());
+        assertNotNull(biz.exchangeTicket("once").getEmbeddedSession());
         biz.readerProperties.setExcelMode("pdf");
-        assertNull(biz.exchangeEmbeddedTicket("once").getEmbeddedSession());
-        assertNotNull(biz.exchangeEmbeddedTicket("once").getPdfSession());
+        assertNull(biz.exchangeTicket("once").getEmbeddedSession());
+        assertNotNull(biz.exchangeTicket("once").getPdfSession());
     }
 
     @Test void officeEndpointCachesConversionButAlwaysChecksSession(@TempDir Path dir) throws Exception {
@@ -163,11 +157,58 @@ class FilePreviewPdfTest {
         verify(biz.fileSaveBiz, never()).getFileObj(any(FileSave.class));
     }
 
+    @Test void quickPreviewRechecksOwnerAndDiskRightsBeforeStreaming() {
+        file.setCrtUser("other");
+        assertThrows(BuzzException.class, () -> biz.downloadBySession("test"));
+        grant.setStoreFileId(1);
+        BaseContextHandler.setUserId(null);
+        TenantContext.setTenantId(null);
+        doAnswer(i -> {
+            assertEquals("u", BaseContextHandler.getUserId());
+            assertEquals("t", TenantContext.getTenantId());
+            throw new BuzzException("已撤销");
+        }).when(access).checkPreviewAccess(1, "f");
+        assertThrows(BuzzException.class, () -> biz.downloadBySession("test"));
+        verify(access).checkPreviewAccess(1, "f");
+        assertNull(BaseContextHandler.getUserId());
+        assertNull(TenantContext.getTenantId());
+        verify(biz.fileSaveBiz, never()).getFileObj(any(FileSave.class));
+    }
+
+    @Test void quickPreviewRejectsWrongTenantAndMissingDiskModule() {
+        TenantContext.setTenantId("other");
+        assertThrows(BuzzException.class, () -> biz.downloadBySession("test"));
+        TenantContext.setTenantId("t");
+        grant.setStoreFileId(1);
+        when(biz.diskAccess.getIfAvailable()).thenReturn(null);
+        assertThrows(BuzzException.class, () -> biz.downloadBySession("test"));
+        verify(biz.fileSaveBiz, never()).getFileObj(any(FileSave.class));
+    }
+
+    @Test void temporaryWordUsesExpiringPreviewUrlWithoutPermanentUpload() throws Exception {
+        var cache = new java.util.HashMap<String, String>();
+        doAnswer(call -> cache.put(call.getArgument(0), call.getArgument(1)))
+                .when(biz.faRedisUtils).set(anyString(), anyString(), anyLong(), any());
+        when(biz.faRedisUtils.getStr(anyString())).thenAnswer(call -> cache.get(call.getArgument(0)));
+        byte[] bytes = "word".getBytes();
+        var resource = biz.previewWord("报告.docx", bytes);
+        assertNotNull(resource.getPdfSession());
+        var controller = new FileSaveController();
+        ReflectionTestUtils.setField(controller, "filePreviewTicketBiz", biz);
+        BaseContextHandler.setUserId(null);
+        TenantContext.setTenantId(null);
+        standaloneSetup(controller).build().perform(get(resource.getPreviewUrl()))
+                .andExpect(status().isOk()).andExpect(content().bytes(bytes));
+        cache.remove("file-preview:word:" + resource.getFileId());
+        assertThrows(BuzzException.class, () -> biz.downloadBySession(resource.getPdfSession()));
+        verifyNoInteractions(biz.fileSaveBiz);
+    }
+
     @Test void diskRecheckedBeforeReturningResult() {
         grant.setStoreFileId(1);
-        doNothing().doThrow(new BuzzException("已撤销")).when(biz.fileReaderBiz).checkDiskAccess(any());
+        doNothing().doThrow(new BuzzException("已撤销")).when(access).checkPreviewAccess(any(), any());
         assertThrows(BuzzException.class, () -> biz.previewPdf("test"));
-        verify(biz.fileReaderBiz, times(2)).checkDiskAccess(any());
+        verify(access, times(2)).checkPreviewAccess(any(), any());
     }
 
     @Test void sessionExpiringDuringConversionDoesNotReturnBytes() {
@@ -198,7 +239,7 @@ class FilePreviewPdfTest {
         assertThrows(BuzzException.class, () -> biz.previewSheet("test"));
         assertThrows(BuzzException.class, () -> biz.previewMember("expired", revision, 0));
         grant.setStoreFileId(5);
-        doNothing().doThrow(new BuzzException("已撤销")).when(biz.fileReaderBiz).checkDiskAccess(any());
+        doNothing().doThrow(new BuzzException("已撤销")).when(access).checkPreviewAccess(any(), any());
         assertThrows(BuzzException.class, () -> biz.previewMember("test", revision, 0));
     }
 
@@ -216,34 +257,44 @@ class FilePreviewPdfTest {
         assertThrows(BuzzException.class, () -> biz.previewSheet("test"));
     }
 
+    @org.junit.jupiter.api.extension.ExtendWith(PreviewSampleFixture.class)
+    @Test void publicSampleServesOnlyPackagedExamples() throws Exception {
+        BaseContextHandler.setUserId(null);
+        var controller = new FileSaveController();
+        ReflectionTestUtils.setField(controller, "filePreviewTicketBiz", biz);
+        var mvc = standaloneSetup(controller).build();
+        String path = "/api/base/admin/fileSave/previewSample/";
+        mvc.perform(get(path + "sample.pdf").param("v", "1"))
+                .andExpect(status().isOk()).andExpect(content().contentType("application/pdf"))
+                .andExpect(content().bytes(PreviewSamples.resource("sample.pdf").getContentAsByteArray()));
+        mvc.perform(get(path + "application.yml")).andExpect(status().isNotFound());
+        mvc.perform(get(path + "f")).andExpect(status().isNotFound());
+        verifyNoInteractions(access);
+    }
+
     @Test void samplesAreAuthenticatedAndNeverAcceptPaths() {
         for (String key : new String[]{"../application.yml", "http://other/file.pdf", "unknown.pdf"}) {
-            assertThrows(BuzzException.class, () -> biz.previewSample(key, "local"));
+            assertThrows(BuzzException.class, () -> biz.previewSample(key));
         }
-        assertThrows(BuzzException.class, () -> biz.previewSample("sample.pdf", "auto"));
         BaseContextHandler.setUserId(null);
-        assertThrows(BuzzException.class, () -> biz.previewSample("sample.pdf", "local"));
-        verifyNoInteractions(biz.fileReaderBiz);
+        assertThrows(BuzzException.class, () -> biz.previewSample("sample.pdf"));
+        verifyNoInteractions(access);
     }
 
     @org.junit.jupiter.api.extension.ExtendWith(PreviewSampleFixture.class)
-    @Test void sampleSessionsUseOnlySelectedEngine() throws Exception {
+    @Test void sampleSessionsSupportLocalConversionAndDownload() throws Exception {
         biz.readerProperties.setFormats(null);
         var cache = new java.util.HashMap<String, String>();
         doAnswer(call -> cache.put(call.getArgument(0), call.getArgument(1)))
                 .when(biz.faRedisUtils).set(anyString(), anyString(), anyLong(), any());
         when(biz.faRedisUtils.getStr(anyString())).thenAnswer(call -> cache.get(call.getArgument(0)));
-        var archive = biz.previewSample("field.zip", "local");
+        var archive = biz.previewSample("field.zip");
         assertFalse(biz.previewArchive(archive.getEmbeddedSession()).entries().isEmpty());
         for (String key : new String[]{"minutes.doc", "survey.docx", "route.ppt", "review.pptx"}) {
-            assertNotNull(biz.previewSample(key, "local").getPdfSession());
+            assertNotNull(biz.previewSample(key).getPdfSession());
         }
-        verifyNoInteractions(biz.fileReaderBiz);
-        var external = biz.previewSample("sample.pdf", "standalone");
-        assertEquals(false, external.getReaderConfigured());
-        assertNull(external.getPdfSession());
-        assertNull(external.getEmbeddedSession());
-        verify(biz.fileReaderBiz).offer(anyString(), any(), any(), anyLong());
+        verifyNoInteractions(access);
+        var external = biz.previewSample("sample.pdf");
         var controller = new FileSaveController();
         ReflectionTestUtils.setField(controller, "filePreviewTicketBiz", biz);
         var mvc = standaloneSetup(controller).build();

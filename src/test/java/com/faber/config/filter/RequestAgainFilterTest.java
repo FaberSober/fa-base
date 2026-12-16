@@ -98,7 +98,7 @@ class RequestAgainFilterTest {
         for (String path : new String[]{"/api/portal/fileSave/createPreviewTicket", "/api/base/admin/fileSave/createPreviewTicket",
                 "/api/disk/store/file/previewResource/23",
                 "/api/base/admin/fileSave/getPreviewArchive", "/api/base/admin/fileSave/getPreviewMember",
-                "/api/base/admin/fileSave/getPreviewSheet", "/api/base/admin/fileSave/getPreviewPdf", "/api/base/admin/fileSave/openReader", "/api/base/admin/fileSave/closeReader",
+                "/api/base/admin/fileSave/getPreviewSheet", "/api/base/admin/fileSave/getPreviewPdf",
                 "/api/base/admin/fileSave/previewSample", "/api/base/admin/fileSave/exchangePreviewTicket", "/api/base/admin/fileSave/getPreviewFile/test-session",
                 "/api/base/admin/fileSave/getPreviewDownload/test-session", "/api/base/admin/fileSave/getPreviewThumbnail/test-session"}) {
             MockHttpServletRequest request = new MockHttpServletRequest("POST", path);

@@ -66,6 +66,13 @@ class PrivateFileAuthTest {
     }
 
     @Test
+    void publicExampleRequiresNoUserOrBusinessFileLookup() throws Exception {
+        var request = new MockHttpServletRequest("GET", "/api/base/admin/fileSave/previewSample/mountains.pdf");
+        assertTrue(interceptor.preHandle(request, new MockHttpServletResponse(), handler("publicSample")));
+        verifyNoInteractions(files, users);
+    }
+
+    @Test
     void privateReadEndpointsRejectAnonymousRequestsDespiteIgnoreUserToken() throws Exception {
         try (MockedStatic<StpUtil> stp = mockStatic(StpUtil.class)) {
             for (String method : new String[]{"getFile", "getFilePreview", "getFileStr"}) {

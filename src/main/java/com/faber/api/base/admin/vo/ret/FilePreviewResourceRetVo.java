@@ -17,8 +17,6 @@ public class FilePreviewResourceRetVo {
     /** 通过 X-Preview-Session 提交至鉴权 PDF 接口。 */
     private String pdfSession;
     private String embeddedSession;
-    private String readerHandle;
-    private Boolean readerConfigured;
     private String thumbnailUrl;
     private Long expiresAt;
     private String downloadUrl;

@@ -8,7 +8,7 @@ import org.springframework.http.MediaTypeFactory;
 import java.io.IOException;
 import java.util.Set;
 
-/** 公开示例和前端使用相同的构建输入，客户端只能指定白名单键。 */
+/** 只允许读取 fa-demo 中列出的公开示例，禁止按路径或上传文件 ID 取件。 */
 final class PreviewSamples {
     private static final Set<String> KEYS = Set.of(
             "mountains.pdf", "sample.pdf", "minutes.doc", "survey.docx", "route.ppt", "review.pptx",
@@ -18,8 +18,12 @@ final class PreviewSamples {
 
     private PreviewSamples() {}
 
+    static boolean contains(String key) {
+        return key != null && KEYS.contains(key);
+    }
+
     static ClassPathResource resource(String key) {
-        if (key == null || !KEYS.contains(key)) throw new BuzzException("未知预览示例");
+        if (!contains(key)) throw new BuzzException("未知预览示例");
         return new ClassPathResource("preview-samples/" + key);
     }
 
