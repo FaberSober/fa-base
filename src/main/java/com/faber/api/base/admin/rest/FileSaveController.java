@@ -30,6 +30,8 @@ import com.faber.core.vo.config.FaConfig;
 import com.faber.core.vo.msg.Ret;
 import com.faber.core.web.rest.BaseController;
 
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -83,6 +85,18 @@ public class FileSaveController extends BaseController<FileSaveBiz, FileSave, St
     @LogNoRet
     public Ret<Boolean> closeReader(@RequestHeader("X-Reader-Handle") String handle) {
         return ok(fileReaderBiz.close(handle));
+    }
+
+    @GetMapping("/getPreviewPdf")
+    @ResponseBody
+    @FaNoLog
+    @LogNoRet
+    public ResponseEntity<byte[]> getPreviewPdf(@RequestHeader("X-Preview-Session") String session) throws IOException {
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_PDF)
+                .header("Cache-Control", "private, no-store")
+                .header("Referrer-Policy", "no-referrer")
+                .header("X-Content-Type-Options", "nosniff")
+                .body(filePreviewTicketBiz.previewPdf(session));
     }
 
     @FaLogOpr("文件预览流")

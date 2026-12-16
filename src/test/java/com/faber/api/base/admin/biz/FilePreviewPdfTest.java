@@ -1,0 +1,155 @@
+package com.faber.api.base.admin.biz;
+
+import com.alibaba.fastjson2.JSON;
+import com.faber.api.base.admin.entity.FileSave;
+import com.faber.api.base.admin.rest.FileSaveController;
+import com.faber.api.base.admin.service.GotenbergClient;
+import com.faber.api.base.admin.service.PreviewPdfService;
+import com.faber.core.context.BaseContextHandler;
+import com.faber.core.context.TenantContext;
+import com.faber.core.exception.BuzzException;
+import com.faber.core.utils.FaRedisUtils;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.io.TempDir;
+import org.redisson.api.RBucket;
+import org.redisson.api.RedissonClient;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup;
+
+class FilePreviewPdfTest {
+    private final FilePreviewTicketBiz biz = new FilePreviewTicketBiz();
+    private final FilePreviewTicketBiz.PreviewGrant grant = new FilePreviewTicketBiz.PreviewGrant();
+    private final FileSave file = new FileSave();
+    private final byte[] pdf = "%PDF-example".getBytes();
+    private final String key = FilePreviewTicketBiz.SESSION_KEY_PREFIX + "test";
+
+    @BeforeEach void setup(@TempDir Path dir) throws Exception {
+        BaseContextHandler.setUserId("u");
+        TenantContext.setTenantId("t");
+        biz.fileReaderBiz = mock(FileReaderBiz.class);
+        biz.fileSaveBiz = mock(FileSaveBiz.class);
+        biz.faRedisUtils = mock(FaRedisUtils.class);
+        biz.readerProperties = new FileReaderProperties();
+        biz.readerProperties.setFormats(Set.of("pdf", "docx"));
+        biz.previewPdfService = new PreviewPdfService(mock(GotenbergClient.class), "test", 1);
+        grant.setUserId("u");
+        grant.setTenantId("t");
+        grant.setDownloadAllowed(true);
+        grant.setPdfEnabled(true);
+        grant.setFileId("f");
+        file.setId("f");
+        file.setOriginalFilename("test.pdf");
+        file.setExt("pdf");
+        file.setCrtUser("u");
+        file.setPlatform("local-disk");
+        file.setSize((long) pdf.length);
+        when(biz.faRedisUtils.getStr(key)).thenAnswer(i -> JSON.toJSONString(grant));
+        when(biz.fileSaveBiz.getById("f")).thenReturn(file);
+        when(biz.fileSaveBiz.getFileObj(file)).thenReturn(Files.write(dir.resolve("a.pdf"), pdf).toFile());
+    }
+
+    @AfterEach void resetContext() {
+        BaseContextHandler.setUserId(null);
+        TenantContext.setTenantId(null);
+    }
+
+    @Test void ticketOffersPdfSessionWithoutStandaloneService() {
+        var redisson = mock(RedissonClient.class);
+        @SuppressWarnings("unchecked")
+        RBucket<String> bucket = mock(RBucket.class);
+        when(biz.faRedisUtils.getRedisson()).thenReturn(redisson);
+        when(biz.faRedisUtils.buildKey("file-preview:ticket:once")).thenReturn("once");
+        when(redisson.<String>getBucket("once")).thenReturn(bucket);
+        grant.setPdfEnabled(false);
+        when(bucket.getAndDelete()).thenReturn(JSON.toJSONString(grant));
+        var resource = biz.exchangeTicket("once", true);
+        assertNull(resource.getReaderHandle());
+        assertNotNull(resource.getPdfSession());
+        assertEquals(FilePreviewTicketBiz.PREVIEW_FILE_PATH + resource.getPdfSession(), resource.getPreviewUrl());
+        assertNull(biz.exchangeTicket("once", false).getPdfSession());
+        biz.readerProperties.setFormats(Set.of("docx"));
+        assertNull(biz.exchangeTicket("once", true).getPdfSession());
+    }
+
+    @Test void officeEndpointCachesConversionButAlwaysChecksSession(@TempDir Path dir) throws Exception {
+        String endpoint = System.getenv("FA_TEST_GOTENBERG");
+        GotenbergClient converter;
+        byte[] input;
+        if (endpoint == null) {
+            converter = mock(GotenbergClient.class);
+            when(converter.convert(any(), eq("docx"), anyInt(), isNull())).thenReturn(pdf);
+            input = "fixture".getBytes();
+        } else {
+            converter = spy(new GotenbergClient(endpoint));
+            input = Files.readAllBytes(Path.of(System.getenv("FA_TEST_DOCX")));
+        }
+        biz.previewPdfService = new PreviewPdfService(converter, "test", 1);
+        file.setOriginalFilename("sample.docx");
+        file.setExt("docx");
+        file.setSize((long) input.length);
+        var local = Files.write(dir.resolve("sample.docx"), input);
+        when(biz.fileSaveBiz.getFileObj(file)).thenReturn(local.toFile());
+        var controller = new FileSaveController();
+        ReflectionTestUtils.setField(controller, "filePreviewTicketBiz", biz);
+        var mvc = standaloneSetup(controller).build();
+        for (int i = 0; i < 2; i++) {
+            var response = mvc.perform(get("/api/base/admin/fileSave/getPreviewPdf")
+                    .header("X-Preview-Session", "test")).andExpect(status().isOk())
+                    .andExpect(content().contentType("application/pdf")).andReturn().getResponse();
+            assertTrue(response.getContentAsString().startsWith("%PDF-"));
+        }
+        verify(converter).convert(any(), eq("docx"), eq(PreviewPdfService.LIMIT), isNull());
+        when(biz.faRedisUtils.getStr(key)).thenReturn(null);
+        assertThrows(BuzzException.class, () -> biz.previewPdf("test"));
+    }
+
+    @Test void endpointReturnsOnlyPdfAndPrivateHeaders() throws Exception {
+        var controller = new FileSaveController();
+        ReflectionTestUtils.setField(controller, "filePreviewTicketBiz", biz);
+        standaloneSetup(controller).build().perform(get("/api/base/admin/fileSave/getPreviewPdf")
+                .header("X-Preview-Session", "test")).andExpect(status().isOk())
+                .andExpect(content().contentType("application/pdf")).andExpect(content().bytes(pdf))
+                .andExpect(header().string("Cache-Control", "private, no-store"))
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"));
+    }
+
+    @Test void accessDeniedBeforeReadingSource() {
+        assertThrows(BuzzException.class, () -> biz.previewPdf("expired"));
+        grant.setPdfEnabled(false);
+        assertThrows(BuzzException.class, () -> biz.previewPdf("test"));
+        grant.setPdfEnabled(true);
+        grant.setDownloadAllowed(false);
+        assertThrows(BuzzException.class, () -> biz.previewPdf("test"));
+        grant.setDownloadAllowed(true);
+        grant.setTenantId("other");
+        assertThrows(BuzzException.class, () -> biz.previewPdf("test"));
+        grant.setTenantId("t");
+        BaseContextHandler.setUserId("other");
+        assertThrows(BuzzException.class, () -> biz.previewPdf("test"));
+        BaseContextHandler.setUserId("u");
+        file.setCrtUser("other");
+        assertThrows(BuzzException.class, () -> biz.previewPdf("test"));
+        verify(biz.fileSaveBiz, never()).getFileObj(any(FileSave.class));
+    }
+
+    @Test void diskRecheckedBeforeReturningResult() {
+        grant.setStoreFileId(1);
+        doNothing().doThrow(new BuzzException("已撤销")).when(biz.fileReaderBiz).checkDiskAccess(any());
+        assertThrows(BuzzException.class, () -> biz.previewPdf("test"));
+        verify(biz.fileReaderBiz, times(2)).checkDiskAccess(any());
+    }
+
+    @Test void sessionExpiringDuringConversionDoesNotReturnBytes() {
+        when(biz.faRedisUtils.getStr(key)).thenReturn(JSON.toJSONString(grant), (String) null);
+        assertThrows(BuzzException.class, () -> biz.previewPdf("test"));
+    }
+}

@@ -5,6 +5,7 @@ import cn.hutool.core.util.IdUtil;
 import cn.hutool.core.util.StrUtil;
 import com.alibaba.fastjson2.JSON;
 import com.faber.api.base.admin.entity.FileSave;
+import com.faber.api.base.admin.service.PreviewPdfService;
 import com.faber.api.base.admin.vo.ret.FilePreviewResourceRetVo;
 import com.faber.api.base.admin.vo.ret.FilePreviewTicketRetVo;
 import com.faber.core.context.BaseContextHandler;
@@ -23,7 +24,10 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.Base64;
+import java.util.Locale;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -45,6 +49,8 @@ public class FilePreviewTicketBiz {
     @Resource FaRedisUtils faRedisUtils;
     @Resource FileReaderBiz fileReaderBiz;
     @Resource FileSaveBiz fileSaveBiz;
+    @Resource PreviewPdfService previewPdfService;
+    @Resource FileReaderProperties readerProperties;
 
     public FilePreviewTicketRetVo createTicket(String fileId) {
         String normalizedFileId = StrUtil.trim(fileId);
@@ -137,6 +143,7 @@ public class FilePreviewTicketBiz {
     private FilePreviewResourceRetVo createResource(PreviewGrant grant, FileSave fileSave, boolean offerReader) {
         String session = IdUtil.fastSimpleUUID();
         long expiresAt = System.currentTimeMillis() + SESSION_TTL_SECONDS * 1000;
+        grant.setPdfEnabled(offerReader && canPreviewPdf(grant, fileSave));
         faRedisUtils.set(sessionKey(session), JSON.toJSONString(grant), SESSION_TTL_SECONDS, TimeUnit.SECONDS);
 
         FilePreviewResourceRetVo result = new FilePreviewResourceRetVo();
@@ -146,6 +153,7 @@ public class FilePreviewTicketBiz {
         result.setExt(fileSave.getExt());
         result.setSize(fileSave.getSize());
         result.setPreviewUrl(PREVIEW_FILE_PATH + session);
+        if (grant.isPdfEnabled()) result.setPdfSession(session);
         result.setThumbnailUrl("/api/base/admin/fileSave/getPreviewThumbnail/" + session);
         result.setExpiresAt(expiresAt);
         if (offerReader) {
@@ -155,6 +163,57 @@ public class FilePreviewTicketBiz {
         result.setDownloadAllowed(grant.isDownloadAllowed());
         result.setWatermarkText(grant.getWatermarkText());
         return result;
+    }
+
+    private boolean canPreviewPdf(PreviewGrant grant, FileSave file) {
+        String ext = StrUtil.nullToEmpty(file.getExt()).toLowerCase(Locale.ROOT);
+        return PreviewPdfService.supports(ext) && grant.isDownloadAllowed()
+                && StrUtil.isNotBlank(grant.getUserId()) && Objects.equals(grant.getFileId(), file.getId())
+                && (grant.getStoreFileId() != null || grant.getUserId().equals(file.getCrtUser()))
+                && (readerProperties.getUsers().isEmpty() || readerProperties.getUsers().contains(grant.getUserId()))
+                && (readerProperties.getFormats() == null || readerProperties.getFormats().contains(ext))
+                && resolveFilename(file).toLowerCase(Locale.ROOT).endsWith("." + ext)
+                && file.getSize() != null && file.getSize() > 0 && file.getSize() <= PreviewPdfService.LIMIT;
+    }
+
+    /** 每次访问（包括缓存命中）均要求登录人与票据身份一致，并重查网盘授权。 */
+    public byte[] previewPdf(String session) throws IOException {
+        PreviewGrant grant = pdfGrant(session);
+        FileSave file = grant.getWordName() == null ? getFileOrThrow(grant.getFileId()) : grant.wordFile();
+        if (!canPreviewPdf(grant, file)) throw new BuzzException("当前文件不支持预览或无权访问");
+        String ext = file.getExt().toLowerCase(Locale.ROOT);
+        byte[] source;
+        if (grant.getWordName() != null) {
+            String encoded = faRedisUtils.getStr(wordKey(grant));
+            if (StrUtil.isBlank(encoded)) throw new BuzzException("临时文档已过期");
+            source = Base64.getDecoder().decode(encoded);
+        } else {
+            File local = fileSaveBiz.getFileObj(file);
+            try (var input = Files.newInputStream(local.toPath())) {
+                source = input.readNBytes(PreviewPdfService.LIMIT + 1);
+            } finally {
+                if (!isLocalFile(file)) FileUtil.del(local);
+            }
+        }
+        if (source.length != file.getSize()) throw new BuzzException("文件大小已变化，请重新打开");
+        byte[] pdf = previewPdfService.pdf(grant.getTenantId(), ext, source);
+        // 转换期间可能发生会话过期或网盘授权撤销。
+        if (!Objects.equals(pdfGrant(session).getFileId(), grant.getFileId())) {
+            throw new BuzzException("文件预览会话已变更");
+        }
+        return pdf;
+    }
+
+    private PreviewGrant pdfGrant(String session) {
+        PreviewGrant grant = sessionGrant(session, true);
+        String user = BaseContextHandler.getUserId();
+        if (!grant.isPdfEnabled() || StrUtil.isBlank(user)
+                || !user.equals(grant.getUserId()) || StrUtil.isBlank(grant.getFileId())
+                || !Objects.equals(TenantContext.getTenantId(), grant.getTenantId())
+                || (!readerProperties.getUsers().isEmpty() && !readerProperties.getUsers().contains(user))) {
+            throw new BuzzException("无权访问当前预览文件");
+        }
+        return grant;
     }
 
     public void downloadBySession(String session) throws IOException {
@@ -194,6 +253,7 @@ public class FilePreviewTicketBiz {
             throw new BuzzException("预览会话无效或已过期");
         }
 
+        if (grant == null) throw new BuzzException("预览会话无效或已过期");
         if (requireDownloadPermission && !grant.isDownloadAllowed()) {
             throw new BuzzException("当前文件不允许下载");
         }
@@ -277,6 +337,7 @@ public class FilePreviewTicketBiz {
         private String tenantId;
         private String watermarkText;
         private boolean downloadAllowed;
+        private boolean pdfEnabled;
         private String wordName;
         private Long wordSize;
 
