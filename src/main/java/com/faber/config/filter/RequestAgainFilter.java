@@ -212,7 +212,8 @@ public class RequestAgainFilter implements Filter {
         return "/api/portal/fileSave/createPreviewTicket".equals(uri)
                 || uri.startsWith("/api/disk/store/file/previewResource/")
                 || (prefix + "createPreviewTicket").equals(uri) || (prefix + "exchangePreviewTicket").equals(uri)
-                || (prefix + "getPreviewPdf").equals(uri)
+                || (prefix + "getPreviewArchive").equals(uri) || (prefix + "getPreviewMember").equals(uri)
+                || (prefix + "getPreviewSheet").equals(uri) || (prefix + "getPreviewPdf").equals(uri)
                 || (prefix + "openReader").equals(uri) || (prefix + "closeReader").equals(uri)
                 || uri.startsWith(prefix + "getPreviewFile/") || uri.startsWith(prefix + "getPreviewDownload/")
                 || uri.startsWith(prefix + "getPreviewThumbnail/");

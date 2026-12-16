@@ -267,6 +267,7 @@ class FileReaderBizTest {
         var tickets = new FilePreviewTicketBiz();
         tickets.faRedisUtils = redis;
         tickets.fileReaderBiz = biz;
+        tickets.readerProperties = config;
         config.setFormats(Set.of("docx"));
         when(faSetting.isTenantEnabled()).thenReturn(false);
         BaseContextHandler.setUserId("u");
@@ -303,6 +304,7 @@ class FileReaderBizTest {
         tickets.faRedisUtils = redis;
         tickets.fileSaveBiz = files;
         tickets.fileReaderBiz = biz;
+        tickets.readerProperties = config;
         when(gate.getAndDelete()).thenReturn(JSON.toJSONString(grant), null);
         var resource = tickets.exchangeTicket("ticket", true);
         assertNotNull(resource.getReaderHandle());

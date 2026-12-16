@@ -71,6 +71,9 @@ class FilePreviewPdfTest {
         when(redisson.<String>getBucket("once")).thenReturn(bucket);
         grant.setPdfEnabled(false);
         when(bucket.getAndDelete()).thenReturn(JSON.toJSONString(grant));
+        var embedded = biz.exchangeEmbeddedTicket("once");
+        assertNotNull(embedded.getPdfSession());
+        verifyNoInteractions(biz.fileReaderBiz);
         var resource = biz.exchangeTicket("once", true);
         assertNull(resource.getReaderHandle());
         assertNotNull(resource.getPdfSession());
@@ -78,6 +81,19 @@ class FilePreviewPdfTest {
         assertNull(biz.exchangeTicket("once", false).getPdfSession());
         biz.readerProperties.setFormats(Set.of("docx"));
         assertNull(biz.exchangeTicket("once", true).getPdfSession());
+        biz.readerProperties.setFormats(Set.of("zip", "xlsx"));
+        file.setExt("zip");
+        file.setOriginalFilename("files.zip");
+        var archive = biz.exchangeEmbeddedTicket("once");
+        assertNotNull(archive.getEmbeddedSession());
+        assertNull(archive.getPdfSession());
+        assertNull(biz.exchangeTicket("once", false).getEmbeddedSession());
+        file.setExt("xlsx");
+        file.setOriginalFilename("book.xlsx");
+        assertNotNull(biz.exchangeEmbeddedTicket("once").getEmbeddedSession());
+        biz.readerProperties.setExcelMode("pdf");
+        assertNull(biz.exchangeEmbeddedTicket("once").getEmbeddedSession());
+        assertNotNull(biz.exchangeEmbeddedTicket("once").getPdfSession());
     }
 
     @Test void officeEndpointCachesConversionButAlwaysChecksSession(@TempDir Path dir) throws Exception {
@@ -151,5 +167,46 @@ class FilePreviewPdfTest {
     @Test void sessionExpiringDuringConversionDoesNotReturnBytes() {
         when(biz.faRedisUtils.getStr(key)).thenReturn(JSON.toJSONString(grant), (String) null);
         assertThrows(BuzzException.class, () -> biz.previewPdf("test"));
+    }
+
+    @Test void archiveRequiresMatchingSessionAndRechecksOnMemberAccess(@TempDir Path dir) throws Exception {
+        byte[] data = com.faber.api.base.admin.service.PreviewArchiveTest.zip("readme.md", "fake.xlsx");
+        file.setOriginalFilename("docs.zip");
+        file.setExt("zip");
+        file.setSize((long) data.length);
+        biz.readerProperties.setFormats(Set.of("zip"));
+        grant.setPdfEnabled(false);
+        grant.setEmbeddedExt("zip");
+        when(biz.fileSaveBiz.getFileObj(file)).thenReturn(Files.write(dir.resolve("docs.zip"), data).toFile());
+        var controller = new FileSaveController();
+        ReflectionTestUtils.setField(controller, "filePreviewTicketBiz", biz);
+        var mvc = standaloneSetup(controller).build();
+        String revision = biz.previewArchive("test").revision();
+        mvc.perform(get("/api/base/admin/fileSave/getPreviewArchive").header("X-Preview-Session", "test"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.revision").value(revision));
+        mvc.perform(get("/api/base/admin/fileSave/getPreviewMember").header("X-Preview-Session", "test")
+                .param("index", "0").param("revision", revision))
+                .andExpect(status().isOk()).andExpect(content().bytes("readme.md".getBytes()))
+                .andExpect(header().string("Cache-Control", "private, no-store"));
+        assertThrows(BuzzException.class, () -> biz.previewMember("test", revision, 1));
+        assertThrows(BuzzException.class, () -> biz.previewSheet("test"));
+        assertThrows(BuzzException.class, () -> biz.previewMember("expired", revision, 0));
+        grant.setStoreFileId(5);
+        doNothing().doThrow(new BuzzException("已撤销")).when(biz.fileReaderBiz).checkDiskAccess(any());
+        assertThrows(BuzzException.class, () -> biz.previewMember("test", revision, 0));
+    }
+
+    @Test void sheetEndpointRejectsWrongSource(@TempDir Path dir) throws Exception {
+        file.setOriginalFilename("sample.csv");
+        file.setExt("csv");
+        biz.readerProperties.setFormats(Set.of("csv"));
+        byte[] data = "a,b".getBytes();
+        file.setSize((long) data.length);
+        when(biz.fileSaveBiz.getFileObj(file)).thenReturn(Files.write(dir.resolve("sample.csv"), data).toFile());
+        assertThrows(BuzzException.class, () -> biz.previewSheet("test"));
+        grant.setEmbeddedExt("csv");
+        assertArrayEquals(data, biz.previewSheet("test"));
+        file.setExt("zip");
+        assertThrows(BuzzException.class, () -> biz.previewSheet("test"));
     }
 }

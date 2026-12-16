@@ -10,8 +10,8 @@
 | 004 | 共享阅读器 | ZIP | 目录、搜索、按需打开和宿主回调 | 本期开发 | 🔍验证中 |
 | 005 | 共享阅读器 | 统一入口 | FileViewer 路由、加载与错误状态 | 本期开发 | 🔍验证中 |
 | 006 | fa-base | Office | 鉴权直读、Gotenberg 转换和版本缓存 | 本期开发 | 🔍验证中 |
-| 007 | fa-base | ZIP | 目录索引与按需取件 | 本期开发 | ❌未开始 |
-| 008 | 管理端 | 文件预览接入 | 示例页与通用组件、Java 工作簿校验 | 本期开发 | ❌未开始 |
+| 007 | fa-base | ZIP | 目录索引与按需取件 | 本期开发 | ✅已完成 |
+| 008 | 管理端 | 文件预览接入 | 示例页与通用组件、Java 工作簿校验 | 本期开发 | ✅已完成 |
 | 009 | 文档服务 | OFD | 后台解析和分页展示 | 未来规划 | ❌未开始 |
 | 010 | 管理端 | 部署模式 | 内嵌默认、独立服务可选 | 未来规划 | ❌未开始 |
 
@@ -43,3 +43,18 @@
 - 005 共享入口 `@fa/file-viewer/viewer`，宿主传入 FileSource。管理端 Vite/Vitest 改用 workspace 包的 exports。独立服务与组件合计 26 项定向测试通过，React 18/19 类型检查、阅读器专项构建及 15 个静态资源的代理规则检查通过。管理端接入仍在 008。
 - 006 预览凭证兑换返回可选 pdfSession。登录后请求 `GET /api/base/admin/fileSave/getPreviewPdf`，用 X-Preview-Session 请求头传入该值。尊重现有文件归属、网盘授权、租户、用户和格式限制。直读 PDF，Office 使用 Gotenberg。输入与输出上限各 8 MiB。单实例内存缓存 64 MiB、写入后 30 分钟过期，按租户、原文 SHA-256、扩展名、转换配置标识区分。转换策略变化时调整 fa.preview.pdf.profile（默认 office-v1）。fa.preview.pdf.concurrency 默认 2，满载提示重试。
 - 后台根目录 Maven 联编 21 项通过。MockMvc 使用模拟登录、Redis 和存储，合成 DOCX 经内网 Gotenberg 两次请求仅转换一次。未重启开发后台，真实登录和附件联调随 008 验收。未执行全量构建及 Docker 镜像发布。
+
+## 007、008 验证记录
+
+- 007 复用父预览会话。目录返回摘要和成员列表，按摘要与下标读取单项，取件前后复查会话与网盘授权。仅支持普通单卷 UTF-8 ZIP，不落盘解压。源文件和单项上限 8 MiB，文本成员 1 MiB，最多 500 项、12 层，声明总量 256 MiB。嵌套包及不支持的成员禁用。
+- 008 管理端附件兑换票据时声明优先内嵌，已有 PDF 或表格、压缩包会话时跳过独立阅读器探测。兼容旧版 readerHandle。XLS 校验 OLE 工作簿流，XLSX 校验文件结构、CRC、实际解压量及 4096 项、48 MiB 上限。已有 fa.file-reader.formats 白名单的部署需按需加入 zip、csv、tsv、xls、xlsx。OFD 仍使用原服务。
+- 自动验证通过 Maven 定向 56 项（模拟身份、Redis 和存储，合成 DOCX 经内网 Gotenberg 实际转换）、管理端 Vitest 9 项和变更文件 Biome lint。管理端局部 tsc --noEmit 因传递依赖报错，TypeScript 编译器 API 对照修改前后同为 28 个既有诊断，涉及 AreaCascader、FaGridLayoutProUtils、SocketLayout 等，文件预览无新增诊断。
+- Playwright 临时页面使用真实 FilePreview 与共享组件、模拟接口及示例文件，验证 ZIP 文本、Excel、PDF 切换、成员全屏水印、独立 Excel 和 PDF、Word 转换结果展示。临时页面已移除。未运行完整构建。
+- 待人工验证。重启开发后台，在 http://localhost:9000/admin/demo/biz/filePreview 使用本人上传的 PDF、DOCX、XLSX 和 ZIP（不超过 8 MiB），检查无需独立服务即可阅读、切表和按需打开成员，支持重新加载。真实登录、存储与页面联调待确认。
+
+### 008 示例页体验调整
+
+- 默认打开《山湖之间》，15 份静态样例位于 frontend/apps/admin/public/file/preview，来自独立项目公开演示素材。切换样例无需上传。左侧提供示例选择、主题、水印和下载按钮开关，PDF 支持阅读模式、页码及缩放。右侧支持自适应、平板和手机宽度。上传文件仍走原有附件授权链路，默认显示用户水印。
+- Playwright 通过临时 Vite 入口加载实际示例页和静态文件，逐个打开 15 份样例，验证两种主题、PDF 第 3 页、手机宽度、Excel 切表、水印、收起与重置。临时入口已删除。Biome lint 通过，预览 Vitest 9 项通过，局部 TypeScript 对照无新增诊断。待在已登录的组件示例页面确认上传和预览效果。
+
+- 2026-12-16 用户确认 007、008 验证通过。管理端默认格式白名单补充 ZIP、CSV 和 TSV。
