@@ -18,6 +18,7 @@ public class FilePreviewResourceRetVo {
     private String pdfSession;
     private String embeddedSession;
     private String readerHandle;
+    private Boolean readerConfigured;
     private String thumbnailUrl;
     private Long expiresAt;
     private String downloadUrl;

@@ -123,8 +123,8 @@ public class FileReaderBiz {
         return grant;
     }
 
-    private FileSave checkedFile(Binding binding, PreviewGrant grant) {
-        FileSave file = grant.getWordName() == null ? files.getById(binding.fileId()) : grant.wordFile();
+    private FileSave checkedFile(PreviewGrant grant) {
+        FileSave file = grant.resolveFile(files::getById);
         if (!authorized(grant, file) || !supported(file, grant.getWatermarkText())) throw denied();
         return file;
     }
@@ -134,7 +134,7 @@ public class FileReaderBiz {
         Binding binding = JSON.parseObject(redis.getStr(PREFIX + handle), Binding.class);
         PreviewGrant grant = verify(binding);
         if (!enabled(grant)) throw denied();
-        FileSave file = checkedFile(binding, grant);
+        FileSave file = checkedFile(grant);
         if (binding.expiresAt() - System.currentTimeMillis()
                 <= REVOKE_MARGIN_MS + config.getTimeoutSeconds() * 1000L) throw denied();
         var gate = redis.getRedisson().<String>getBucket(redis.buildKey(PREFIX + "opening:" + handle));
@@ -146,14 +146,14 @@ public class FileReaderBiz {
             try {
                 created = client.create(grant, file, binding.session(), compact, hideDownload);
             } catch (IOException e) {
-                checkedFile(binding, verify(binding));
+                checkedFile(verify(binding));
                 throw new BuzzException("阅读服务暂不可用，请稍后重试");
             }
             String closeHandle = IdUtil.fastSimpleUUID();
             try {
                 var active = new Active(created.id(), binding.session(), binding.expiresAt() - REVOKE_MARGIN_MS, binding.tenant());
                 activeReaders().put(closeHandle, JSON.toJSONString(active), 15, TimeUnit.MINUTES);
-                checkedFile(binding, verify(binding));
+                checkedFile(verify(binding));
                 return new FileReaderRetVo("viewer", created.entry(), closeHandle);
             } catch (RuntimeException e) {
                 client.revoke(created.id(), binding.tenant());

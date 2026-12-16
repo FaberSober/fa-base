@@ -66,8 +66,20 @@ public class FileSaveController extends BaseController<FileSaveBiz, FileSave, St
     @LogNoRet
     public Ret<FilePreviewResourceRetVo> exchangePreviewTicket(@Valid @RequestBody FilePreviewExchangeReqVo reqVo,
             @RequestHeader(value = "X-Preview-Mode", required = false) String mode) {
+        if ("local".equals(mode) || "standalone".equals(mode)) {
+            return ok(filePreviewTicketBiz.exchangeModeTicket(reqVo.getTicket(), mode));
+        }
         if ("embedded".equals(mode)) return ok(filePreviewTicketBiz.exchangeEmbeddedTicket(reqVo.getTicket()));
         return ok(filePreviewTicketBiz.exchangeTicket(reqVo.getTicket(), true));
+    }
+
+    @PostMapping("/previewSample")
+    @ResponseBody
+    @FaNoLog
+    @LogNoRet
+    public Ret<FilePreviewResourceRetVo> previewSample(@RequestParam("key") String key,
+            @RequestHeader("X-Preview-Mode") String mode) {
+        return ok(filePreviewTicketBiz.previewSample(key, mode));
     }
 
     @PostMapping("/openReader")

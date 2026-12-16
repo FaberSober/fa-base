@@ -168,6 +168,20 @@ class FileReaderBizTest {
     }
 
     @Test
+    void standaloneSampleOpensAndClosesWithSessionUrl() {
+        grant.setSampleKey("survey.docx");
+        values.put("file-preview:session:s", JSON.toJSONString(grant));
+        var sample = PreviewSamples.file(grant);
+        String handle = biz.offer("s", grant, sample, System.currentTimeMillis() + 600000);
+        assertNotNull(handle);
+        var result = biz.open(handle, false, false);
+        assertEquals("survey.docx", JSON.parseObject(body).getString("name"));
+        assertEquals("https://files.example/api/base/admin/fileSave/getPreviewFile/s", JSON.parseObject(body).getString("url"));
+        assertTrue(biz.close(result.closeHandle()));
+        verify(files, never()).getById("f");
+    }
+
+    @Test
     void singleTenantDocxOmitsTenantHeader() {
         when(faSetting.isTenantEnabled()).thenReturn(false);
         grant.setTenantId(null);

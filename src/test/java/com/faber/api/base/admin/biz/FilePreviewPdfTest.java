@@ -74,6 +74,8 @@ class FilePreviewPdfTest {
         var embedded = biz.exchangeEmbeddedTicket("once");
         assertNotNull(embedded.getPdfSession());
         verifyNoInteractions(biz.fileReaderBiz);
+        assertNotNull(biz.exchangeModeTicket("once", "local").getPdfSession());
+        verifyNoInteractions(biz.fileReaderBiz);
         var disk = biz.exchangeDiskPreview("once", 8);
         assertNotNull(disk.getPdfSession());
         verify(biz.fileReaderBiz).checkDiskAccess(argThat(g -> Integer.valueOf(8).equals(g.getStoreFileId())));
@@ -212,5 +214,38 @@ class FilePreviewPdfTest {
         assertArrayEquals(data, biz.previewSheet("test"));
         file.setExt("zip");
         assertThrows(BuzzException.class, () -> biz.previewSheet("test"));
+    }
+
+    @Test void samplesAreAuthenticatedAndNeverAcceptPaths() {
+        for (String key : new String[]{"../application.yml", "http://other/file.pdf", "unknown.pdf"}) {
+            assertThrows(BuzzException.class, () -> biz.previewSample(key, "local"));
+        }
+        assertThrows(BuzzException.class, () -> biz.previewSample("sample.pdf", "auto"));
+        BaseContextHandler.setUserId(null);
+        assertThrows(BuzzException.class, () -> biz.previewSample("sample.pdf", "local"));
+        verifyNoInteractions(biz.fileReaderBiz);
+    }
+
+    @Test void sampleSessionsUseOnlySelectedEngine() throws Exception {
+        biz.readerProperties.setFormats(null);
+        var cache = new java.util.HashMap<String, String>();
+        doAnswer(call -> cache.put(call.getArgument(0), call.getArgument(1)))
+                .when(biz.faRedisUtils).set(anyString(), anyString(), anyLong(), any());
+        when(biz.faRedisUtils.getStr(anyString())).thenAnswer(call -> cache.get(call.getArgument(0)));
+        var archive = biz.previewSample("field.zip", "local");
+        assertFalse(biz.previewArchive(archive.getEmbeddedSession()).entries().isEmpty());
+        for (String key : new String[]{"minutes.doc", "survey.docx", "route.ppt", "review.pptx"}) {
+            assertNotNull(biz.previewSample(key, "local").getPdfSession());
+        }
+        verifyNoInteractions(biz.fileReaderBiz);
+        var external = biz.previewSample("sample.pdf", "standalone");
+        assertEquals(false, external.getReaderConfigured());
+        assertNull(external.getPdfSession());
+        assertNull(external.getEmbeddedSession());
+        verify(biz.fileReaderBiz).offer(anyString(), any(), any(), anyLong());
+        var controller = new FileSaveController();
+        ReflectionTestUtils.setField(controller, "filePreviewTicketBiz", biz);
+        standaloneSetup(controller).build().perform(get(external.getPreviewUrl()))
+                .andExpect(status().isOk()).andExpect(content().bytes(PreviewSamples.resource("sample.pdf").getContentAsByteArray()));
     }
 }
