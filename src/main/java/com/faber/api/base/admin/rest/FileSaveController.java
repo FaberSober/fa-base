@@ -7,6 +7,7 @@ import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.faber.core.annotation.FaFileAccess;
 import com.faber.api.base.admin.biz.FileSaveBiz;
+import com.faber.api.base.admin.service.PreviewArchive;
 import com.faber.api.base.admin.biz.FileReaderBiz;
 import com.faber.api.base.admin.vo.ret.FileReaderRetVo;
 import com.faber.core.annotation.FaNoLog;
@@ -30,6 +31,8 @@ import com.faber.core.vo.config.FaConfig;
 import com.faber.core.vo.msg.Ret;
 import com.faber.core.web.rest.BaseController;
 
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -61,8 +64,22 @@ public class FileSaveController extends BaseController<FileSaveBiz, FileSave, St
     @ResponseBody
     @IgnoreUserToken
     @LogNoRet
-    public Ret<FilePreviewResourceRetVo> exchangePreviewTicket(@Valid @RequestBody FilePreviewExchangeReqVo reqVo) {
+    public Ret<FilePreviewResourceRetVo> exchangePreviewTicket(@Valid @RequestBody FilePreviewExchangeReqVo reqVo,
+            @RequestHeader(value = "X-Preview-Mode", required = false) String mode) {
+        if ("local".equals(mode) || "standalone".equals(mode)) {
+            return ok(filePreviewTicketBiz.exchangeModeTicket(reqVo.getTicket(), mode));
+        }
+        if ("embedded".equals(mode)) return ok(filePreviewTicketBiz.exchangeEmbeddedTicket(reqVo.getTicket()));
         return ok(filePreviewTicketBiz.exchangeTicket(reqVo.getTicket(), true));
+    }
+
+    @PostMapping("/previewSample")
+    @ResponseBody
+    @FaNoLog
+    @LogNoRet
+    public Ret<FilePreviewResourceRetVo> previewSample(@RequestParam("key") String key,
+            @RequestHeader("X-Preview-Mode") String mode) {
+        return ok(filePreviewTicketBiz.previewSample(key, mode));
     }
 
     @PostMapping("/openReader")
@@ -83,6 +100,51 @@ public class FileSaveController extends BaseController<FileSaveBiz, FileSave, St
     @LogNoRet
     public Ret<Boolean> closeReader(@RequestHeader("X-Reader-Handle") String handle) {
         return ok(fileReaderBiz.close(handle));
+    }
+
+    @GetMapping("/getPreviewArchive")
+    @ResponseBody
+    @FaNoLog
+    @LogNoRet
+    public Ret<PreviewArchive.Index> getPreviewArchive(@RequestHeader("X-Preview-Session") String session) throws IOException {
+        return ok(filePreviewTicketBiz.previewArchive(session));
+    }
+
+    @GetMapping("/getPreviewMember")
+    @ResponseBody
+    @FaNoLog
+    @LogNoRet
+    public ResponseEntity<byte[]> getPreviewMember(@RequestHeader("X-Preview-Session") String session,
+            @RequestParam("revision") String revision, @RequestParam("index") int index) throws IOException {
+        return previewBytes(filePreviewTicketBiz.previewMember(session, revision, index));
+    }
+
+    @GetMapping("/getPreviewSheet")
+    @ResponseBody
+    @FaNoLog
+    @LogNoRet
+    public ResponseEntity<byte[]> getPreviewSheet(@RequestHeader("X-Preview-Session") String session) throws IOException {
+        return previewBytes(filePreviewTicketBiz.previewSheet(session));
+    }
+
+    private ResponseEntity<byte[]> previewBytes(byte[] data) {
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM)
+                .header("Cache-Control", "private, no-store")
+                .header("Referrer-Policy", "no-referrer")
+                .header("X-Content-Type-Options", "nosniff")
+                .body(data);
+    }
+
+    @GetMapping("/getPreviewPdf")
+    @ResponseBody
+    @FaNoLog
+    @LogNoRet
+    public ResponseEntity<byte[]> getPreviewPdf(@RequestHeader("X-Preview-Session") String session) throws IOException {
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_PDF)
+                .header("Cache-Control", "private, no-store")
+                .header("Referrer-Policy", "no-referrer")
+                .header("X-Content-Type-Options", "nosniff")
+                .body(filePreviewTicketBiz.previewPdf(session));
     }
 
     @FaLogOpr("文件预览流")

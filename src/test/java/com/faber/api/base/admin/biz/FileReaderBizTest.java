@@ -70,13 +70,26 @@ class FileReaderBizTest {
                 exchange.getResponseBody().write(response.getBytes());
             }
         });
+        server.createContext("/api/capabilities", exchange -> {
+            try (exchange) {
+                if (!"admin".equals(exchange.getRequestHeaders().getFirst("X-Viewer-App"))
+                        || !("Bearer " + config.getAppKey()).equals(exchange.getRequestHeaders().getFirst("Authorization"))) {
+                    exchange.sendResponseHeaders(403, -1);
+                    return;
+                }
+                var formats = Set.of("pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx");
+                var limits = new HashMap<String, Long>();
+                formats.forEach(ext -> limits.put(ext, 8388608L));
+                exchange.sendResponseHeaders(200, 0);
+                exchange.getResponseBody().write(JSON.toJSONBytes(Map.of("formats", formats, "maxBytes", limits)));
+            }
+        });
         server.start();
         config.setEndpoint("http://127.0.0.1:" + server.getAddress().getPort());
         config.setOrigin("https://files.example");
-        config.setKey(java.util.UUID.randomUUID().toString());
+        config.setAppKey(java.util.UUID.randomUUID().toString());
         when(faSetting.isTenantEnabled()).thenReturn(true);
-        config.setTenant("t");
-        config.setSource("admin");
+        config.setAppId("admin");
         grant.setFileId("f");
         grant.setTenantId("t");
         grant.setDownloadAllowed(true);
@@ -110,6 +123,8 @@ class FileReaderBizTest {
 
     @Test
     void managedReaderDiscoversFormatsAndRevokesWithinTenant() {
+        server.removeContext("/api/capabilities");
+        config.setAppKey(null);
         config.setAppId("tom");
         assertNull(offer());
         config.setAppKey(java.util.UUID.randomUUID().toString());
@@ -152,8 +167,23 @@ class FileReaderBizTest {
         return biz.offer("s", grant, file, System.currentTimeMillis() + 600000);
     }
 
+    @org.junit.jupiter.api.extension.ExtendWith(PreviewSampleFixture.class)
     @Test
-    void singleTenantDocxUsesViewerTenantWithoutCreatingBusinessTenant() {
+    void standaloneSampleOpensAndClosesWithSessionUrl() {
+        grant.setSampleKey("survey.docx");
+        values.put("file-preview:session:s", JSON.toJSONString(grant));
+        var sample = PreviewSamples.file(grant);
+        String handle = biz.offer("s", grant, sample, System.currentTimeMillis() + 600000);
+        assertNotNull(handle);
+        var result = biz.open(handle, false, false);
+        assertEquals("survey.docx", JSON.parseObject(body).getString("name"));
+        assertEquals("https://files.example/api/base/admin/fileSave/getPreviewFile/s", JSON.parseObject(body).getString("url"));
+        assertTrue(biz.close(result.closeHandle()));
+        verify(files, never()).getById("f");
+    }
+
+    @Test
+    void singleTenantDocxOmitsTenantHeader() {
         when(faSetting.isTenantEnabled()).thenReturn(false);
         grant.setTenantId(null);
         file.setExt("docx");
@@ -163,7 +193,8 @@ class FileReaderBizTest {
         String handle = offer();
         assertNotNull(handle);
         assertEquals("viewer", biz.open(handle, false, false).engine());
-        assertEquals("t", JSON.parseObject(body).getString("tenant"));
+        assertEquals("", JSON.parseObject(body).getString("tenant"));
+        assertNull(tenant);
         assertNull(TenantContext.getTenantId());
         assertNull(grant.getTenantId());
         file.setCrtUser("other");
@@ -172,8 +203,8 @@ class FileReaderBizTest {
     }
 
     @Test
-    void rejectMissingOrMismatchedTenantAndStaleHandleAfterModeChange() {
-        grant.setTenantId("other");
+    void rejectInvalidOrMissingTenantAndStaleHandleAfterModeChange() {
+        grant.setTenantId("bad tenant");
         assertNull(offer());
         grant.setTenantId(null);
         assertNull(offer());
@@ -182,6 +213,25 @@ class FileReaderBizTest {
         assertNotNull(handle);
         when(faSetting.isTenantEnabled()).thenReturn(true);
         assertThrows(BuzzException.class, () -> biz.open(handle, false, false));
+        assertNull(body);
+    }
+
+    @Test
+    void optionalReaderRequiresAllFourSettings() {
+        assertFalse(new FileReaderProperties().configured());
+        assertTrue(config.configured());
+        String endpoint = config.getEndpoint();
+        config.setEndpoint("");
+        assertNull(offer());
+        config.setEndpoint(endpoint);
+        config.setOrigin("https://user@files.example");
+        assertNull(offer());
+        config.setOrigin("https://files.example");
+        config.setAppId("");
+        assertNull(offer());
+        config.setAppId("admin");
+        config.setAppKey("short");
+        assertNull(offer());
         assertNull(body);
     }
 
@@ -219,13 +269,13 @@ class FileReaderBizTest {
         var result = biz.open(offer(), true, false);
         assertEquals("viewer", result.engine());
         assertEquals("/view/0123456789abcdef", result.entry());
-        assertEquals("Bearer " + config.getKey(), auth);
+        assertEquals("Bearer " + config.getAppKey(), auth);
         var json = JSON.parseObject(body);
         assertEquals("https://files.example/api/base/admin/fileSave/getPreviewFile/s", json.getString("url"));
         assertEquals("compact", json.getJSONObject("viewer").getString("mode"));
         assertEquals("测试/u", json.getJSONObject("watermark").getString("text"));
         assertTrue(json.getJSONObject("permissions").getBooleanValue("allowOriginal"));
-        assertFalse(JSON.toJSONString(result).contains(config.getKey()));
+        assertFalse(JSON.toJSONString(result).contains(config.getAppKey()));
         assertFalse(JSON.toJSONString(result).contains("files.example"));
         deleteStatus = 503;
         assertFalse(biz.close(result.closeHandle()));
@@ -302,6 +352,7 @@ class FileReaderBizTest {
         var tickets = new FilePreviewTicketBiz();
         tickets.faRedisUtils = redis;
         tickets.fileReaderBiz = biz;
+        tickets.readerProperties = config;
         config.setFormats(Set.of("docx"));
         when(faSetting.isTenantEnabled()).thenReturn(false);
         BaseContextHandler.setUserId("u");
@@ -338,6 +389,7 @@ class FileReaderBizTest {
         tickets.faRedisUtils = redis;
         tickets.fileSaveBiz = files;
         tickets.fileReaderBiz = biz;
+        tickets.readerProperties = config;
         when(gate.getAndDelete()).thenReturn(JSON.toJSONString(grant), null);
         var resource = tickets.exchangeTicket("ticket", true);
         assertNotNull(resource.getReaderHandle());
@@ -391,7 +443,7 @@ class FileReaderBizTest {
         file.setOriginalFilename("报告." + ext);
         file.setContentType("application/octet-stream");
         file.setMd5("a".repeat(32));
-        assertNotNull(offer()); // 旧版未配置 formats 时沿用原 application.yml 的 Office 支持。
+        assertNotNull(offer()); // 未配置白名单时从服务端发现格式。
         config.setFormats(Set.of("pdf"));
         assertNull(offer());
         config.setFormats(Set.of(ext));
@@ -424,5 +476,30 @@ class FileReaderBizTest {
         assertEquals("12345", JSON.parseObject(body).getString("version"));
         file.setOriginalFilename("预算.xls");
         assertNull(offer());
+    }
+
+    @Test
+    void legacyReaderUsesConfiguredTenantAndNoApplicationHeaders() {
+        config.setSource("legacy");
+        config.setTenant("t");
+        config.setKey(java.util.UUID.randomUUID().toString());
+        config.setAppId(null);
+        assertNull(offer()); // 应用密钥未清空，不能回退。
+        config.setAppKey(null);
+        grant.setTenantId("other");
+        assertNull(offer());
+        when(faSetting.isTenantEnabled()).thenReturn(false);
+        grant.setTenantId(null);
+        file.setSize(8388609L);
+        assertNull(offer());
+        file.setSize(1024L);
+        var result = biz.open(offer(), false, false);
+        assertEquals("Bearer " + config.getKey(), auth);
+        assertNull(app);
+        assertNull(tenant);
+        assertEquals("t", JSON.parseObject(body).getString("tenant"));
+        assertEquals("legacy", JSON.parseObject(body).getString("source"));
+        assertNull(TenantContext.getTenantId());
+        assertTrue(biz.close(result.closeHandle()));
     }
 }

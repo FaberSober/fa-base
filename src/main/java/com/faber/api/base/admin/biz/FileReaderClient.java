@@ -13,7 +13,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
@@ -26,34 +25,11 @@ class FileReaderClient {
 
     record Created(String id, String entry) {}
 
-    private boolean origin(String value) {
-        if (StrUtil.isBlank(value)) return false;
-        try {
-            URI uri = URI.create(value);
-            return uri.getHost() != null && uri.getUserInfo() == null && value.matches("https?://[^/?#]+");
-        } catch (IllegalArgumentException e) {
-            return false;
-        }
-    }
-
-    boolean managed() {
-        return StrUtil.isNotBlank(config.getAppId()) || StrUtil.isNotBlank(config.getAppKey());
-    }
-
-    boolean configured() {
-        String key = managed() ? config.getAppKey() : config.getKey();
-        return origin(config.getEndpoint()) && origin(config.getOrigin())
-                && (managed() ? StrUtil.nullToEmpty(config.getAppId()).matches("[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}")
-                              : StrUtil.isAllNotBlank(config.getTenant(), config.getSource()))
-                && key != null && key.getBytes(StandardCharsets.UTF_8).length >= 32
-                && key.matches("[!-~]+") && config.getTimeoutSeconds() > 0;
-    }
-
     private HttpRequest.Builder request(String path, int timeout, String tenant) {
         var builder = HttpRequest.newBuilder(URI.create(config.getEndpoint() + "/api/" + path))
                 .timeout(Duration.ofSeconds(timeout))
-                .header("Authorization", "Bearer " + (managed() ? config.getAppKey() : config.getKey()));
-        if (managed()) {
+                .header("Authorization", "Bearer " + (config.managed() ? config.getAppKey() : config.getKey()));
+        if (config.managed()) {
             builder.header("X-Viewer-App", config.getAppId());
             if (StrUtil.isNotBlank(tenant)) builder.header("X-Viewer-Tenant", tenant);
         }
@@ -96,8 +72,8 @@ class FileReaderClient {
             viewer.put("excelMode", !hideDownload && grant.isDownloadAllowed()
                     && "table".equals(config.getExcelMode()) ? "table" : "pdf");
         }
-        String tenant = managed() ? StrUtil.nullToEmpty(grant.getTenantId()) : config.getTenant();
-        Map<String, Object> body = new HashMap<>(Map.of("source", managed() ? config.getAppId() : config.getSource(), "tenant", tenant,
+        String tenant = config.managed() ? StrUtil.nullToEmpty(grant.getTenantId()) : config.getTenant();
+        Map<String, Object> body = new HashMap<>(Map.of("source", config.managed() ? config.getAppId() : config.getSource(), "tenant", tenant,
                 "fileId", grant.getFileId(), "name", FilePreviewTicketBiz.resolveFilename(file),
                 "url", config.getOrigin() + FilePreviewTicketBiz.PREVIEW_FILE_PATH + session,
                 "permissions", Map.of("allowOriginal", true, "allowDownload", grant.isDownloadAllowed() && !hideDownload),

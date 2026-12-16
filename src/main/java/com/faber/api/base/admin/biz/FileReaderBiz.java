@@ -48,13 +48,12 @@ public class FileReaderBiz {
     record Active(String id, String session, long expiresAt, String tenant) {}
 
     private boolean enabled(PreviewGrant grant) {
-        // 单租户应用没有业务租户上下文，阅读器租户仅用于服务间请求。
         boolean matches = faSetting.isTenantEnabled()
-                ? StrUtil.isNotBlank(grant.getTenantId()) && (client.managed()
+                ? StrUtil.isNotBlank(grant.getTenantId()) && (config.managed()
                     ? grant.getTenantId().matches("[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}")
                     : grant.getTenantId().equals(config.getTenant()))
                 : StrUtil.isBlank(grant.getTenantId());
-        return matches && client.configured()
+        return matches && config.configured()
                 && (config.getUsers().isEmpty() || config.getUsers().contains(grant.getUserId()));
     }
 
@@ -90,12 +89,11 @@ public class FileReaderBiz {
                 || !FilePreviewTicketBiz.resolveFilename(file).toLowerCase(Locale.ROOT).endsWith("." + ext)
                 || file.getSize() == null || file.getSize() <= 0
                 || StrUtil.isBlank(mark) || !mark.matches("[^\\p{Cntrl}]{1,32}")) return false;
-        if (client.managed()) return client.supports(ext, file.getSize());
         String mime = MIME_TYPES.get(ext);
         // 部分存储只记录二进制流，Office 文件内容仍由 Viewer 取件后校验。
         boolean binaryOffice = !"pdf".equals(ext) && "application/octet-stream".equalsIgnoreCase(file.getContentType());
-        return mime != null && (mime.equalsIgnoreCase(file.getContentType()) || binaryOffice)
-                && file.getSize() <= 8L * 1024 * 1024;
+        if (mime != null && !mime.equalsIgnoreCase(file.getContentType()) && !binaryOffice) return false;
+        return config.managed() ? client.supports(ext, file.getSize()) : mime != null && file.getSize() <= 8L * 1024 * 1024;
     }
 
     String offer(String session, PreviewGrant grant, FileSave file, long expiresAt) {
@@ -127,8 +125,8 @@ public class FileReaderBiz {
         return grant;
     }
 
-    private FileSave checkedFile(Binding binding, PreviewGrant grant) {
-        FileSave file = grant.getWordName() == null ? files.getById(binding.fileId()) : grant.wordFile();
+    private FileSave checkedFile(PreviewGrant grant) {
+        FileSave file = grant.resolveFile(files::getById);
         if (!authorized(grant, file) || !supported(file, grant.getWatermarkText())) throw denied();
         return file;
     }
@@ -137,8 +135,8 @@ public class FileReaderBiz {
         checkHandle(handle);
         Binding binding = JSON.parseObject(redis.getStr(PREFIX + handle), Binding.class);
         PreviewGrant grant = verify(binding);
-        FileSave file = checkedFile(binding, grant);
         if (!enabled(grant)) throw denied();
+        FileSave file = checkedFile(grant);
         if (binding.expiresAt() - System.currentTimeMillis()
                 <= REVOKE_MARGIN_MS + config.getTimeoutSeconds() * 1000L) throw denied();
         var gate = redis.getRedisson().<String>getBucket(redis.buildKey(PREFIX + "opening:" + handle));
@@ -150,14 +148,14 @@ public class FileReaderBiz {
             try {
                 created = client.create(grant, file, binding.session(), compact, hideDownload);
             } catch (IOException e) {
-                checkedFile(binding, verify(binding));
+                checkedFile(verify(binding));
                 throw new BuzzException("阅读服务暂不可用，请稍后重试");
             }
             String closeHandle = IdUtil.fastSimpleUUID();
             try {
                 var active = new Active(created.id(), binding.session(), binding.expiresAt() - REVOKE_MARGIN_MS, binding.tenant());
                 activeReaders().put(closeHandle, JSON.toJSONString(active), 15, TimeUnit.MINUTES);
-                checkedFile(binding, verify(binding));
+                checkedFile(verify(binding));
                 return new FileReaderRetVo("viewer", created.entry(), closeHandle);
             } catch (RuntimeException e) {
                 client.revoke(created.id(), binding.tenant());
@@ -169,7 +167,7 @@ public class FileReaderBiz {
     }
 
     private RMapCache<String, String> activeReaders() {
-        return redis.getRedisson().getMapCache(redis.buildKey(PREFIX + "active:" + (client.managed() ? "app:" + config.getAppId() : config.getTenant()) + ":" + config.getEndpoint()));
+        return redis.getRedisson().getMapCache(redis.buildKey(PREFIX + "active:" + (config.managed() ? "app:" + config.getAppId() : config.getTenant()) + ":" + config.getEndpoint()));
     }
 
     public boolean close(String handle) {
@@ -204,7 +202,7 @@ public class FileReaderBiz {
     // 回收已发出的会话。保留服务地址与凭证直到清理完成。
     @Scheduled(fixedDelay = 5000)
     public void cleanup() {
-        if (!client.configured()) return;
+        if (!config.configured()) return;
         activeReaders().readAllMap().forEach((handle, raw) -> {
             Active active = JSON.parseObject(raw, Active.class);
             if (active.expiresAt() <= System.currentTimeMillis()
