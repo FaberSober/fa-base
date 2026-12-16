@@ -23,6 +23,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.Base64;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -52,21 +53,44 @@ public class FilePreviewTicketBiz {
         }
 
         FileSave fileSave = getFileOrThrow(normalizedFileId);
+        PreviewGrant grant = grantFor(fileSave.getId());
+        String ticket = IdUtil.fastSimpleUUID();
+        faRedisUtils.set(ticketKey(ticket), JSON.toJSONString(grant), TICKET_TTL_SECONDS, TimeUnit.SECONDS);
+        return new FilePreviewTicketRetVo(ticket, System.currentTimeMillis() + TICKET_TTL_SECONDS * 1000);
+    }
+
+    private PreviewGrant grantFor(String fileId) {
         String userId = BaseContextHandler.getUserId();
         if (StrUtil.isBlank(userId)) {
             throw new BuzzException("请先登录后再预览文件");
         }
 
         PreviewGrant grant = new PreviewGrant();
-        grant.setFileId(fileSave.getId());
+        grant.setFileId(fileId);
         grant.setUserId(userId);
         grant.setTenantId(TenantContext.getTenantId());
         grant.setWatermarkText(resolveWatermarkText());
         grant.setDownloadAllowed(true);
 
-        String ticket = IdUtil.fastSimpleUUID();
-        faRedisUtils.set(ticketKey(ticket), JSON.toJSONString(grant), TICKET_TTL_SECONDS, TimeUnit.SECONDS);
-        return new FilePreviewTicketRetVo(ticket, System.currentTimeMillis() + TICKET_TTL_SECONDS * 1000);
+        return grant;
+    }
+
+    /** 仅供已鉴权业务调用，临时文档与会话同时过期，不创建永久文件或可按 ID 访问的附件。 */
+    public FilePreviewResourceRetVo previewWord(String filename, byte[] bytes) {
+        if (bytes == null || bytes.length == 0 || bytes.length > 8 * 1024 * 1024) {
+            throw new BuzzException("文档为空或超过 8 MB，请下载原件");
+        }
+        PreviewGrant grant = grantFor(IdUtil.fastSimpleUUID());
+        grant.setWordName(filename);
+        grant.setWordSize((long) bytes.length);
+        FilePreviewResourceRetVo resource = createResource(grant, grant.wordFile(), true);
+        if (resource.getReaderHandle() == null) throw new BuzzException("阅读服务未配置或当前用户无权预览");
+        faRedisUtils.set(wordKey(grant), Base64.getEncoder().encodeToString(bytes), SESSION_TTL_SECONDS, TimeUnit.SECONDS);
+        return resource;
+    }
+
+    private static String wordKey(PreviewGrant grant) {
+        return "file-preview:word:" + grant.getFileId();
     }
 
     public FilePreviewResourceRetVo exchangeTicket(String ticket) {
@@ -107,7 +131,10 @@ public class FilePreviewTicketBiz {
             grant.setStoreFileId(storeFileId);
             fileReaderBiz.checkDiskAccess(grant);
         }
-        FileSave fileSave = getFileOrThrow(grant.getFileId());
+        return createResource(grant, getFileOrThrow(grant.getFileId()), offerReader);
+    }
+
+    private FilePreviewResourceRetVo createResource(PreviewGrant grant, FileSave fileSave, boolean offerReader) {
         String session = IdUtil.fastSimpleUUID();
         long expiresAt = System.currentTimeMillis() + SESSION_TTL_SECONDS * 1000;
         faRedisUtils.set(sessionKey(session), JSON.toJSONString(grant), SESSION_TTL_SECONDS, TimeUnit.SECONDS);
@@ -139,14 +166,16 @@ public class FilePreviewTicketBiz {
     }
 
     public void thumbnailBySession(String session) throws IOException {
-        FileSave file = getSessionFile(session, false);
+        PreviewGrant grant = sessionGrant(session, false);
+        if (grant.getWordName() != null) throw new BuzzException("临时文档不支持缩略图");
+        FileSave file = getFileOrThrow(grant.getFileId());
         HttpServletResponse response = ((ServletRequestAttributes) RequestContextHolder.getRequestAttributes()).getResponse();
         response.setHeader("Cache-Control", "private, no-store");
         response.setHeader("Referrer-Policy", "no-referrer");
         fileSaveBiz.getFilePreview(file.getId());
     }
 
-    private FileSave getSessionFile(String session, boolean requireDownloadPermission) {
+    private PreviewGrant sessionGrant(String session, boolean requireDownloadPermission) {
         String normalizedSession = StrUtil.trim(session);
         if (StrUtil.isBlank(normalizedSession)) {
             throw new BuzzException("预览会话不能为空");
@@ -170,11 +199,23 @@ public class FilePreviewTicketBiz {
         }
 
         if (grant.getStoreFileId() != null) fileReaderBiz.checkDiskAccess(grant);
-        return getFileOrThrow(grant.getFileId());
+        return grant;
     }
 
     private void streamBySession(String session, boolean requireDownloadPermission) throws IOException {
-        FileSave fileSave = getSessionFile(session, requireDownloadPermission);
+        PreviewGrant grant = sessionGrant(session, requireDownloadPermission);
+        if (grant.getWordName() != null) {
+            String encoded = faRedisUtils.getStr(wordKey(grant));
+            if (StrUtil.isBlank(encoded)) throw new BuzzException("临时文档已过期");
+            HttpServletResponse response = ((ServletRequestAttributes) RequestContextHolder.currentRequestAttributes()).getResponse();
+            response.setHeader("Cache-Control", "private, no-store");
+            response.setHeader("Referrer-Policy", "no-referrer");
+            response.setContentType(grant.wordFile().getContentType());
+            response.setContentLengthLong(grant.getWordSize());
+            response.getOutputStream().write(Base64.getDecoder().decode(encoded));
+            return;
+        }
+        FileSave fileSave = getFileOrThrow(grant.getFileId());
         File file = fileSaveBiz.getFileObj(fileSave);
         boolean temporaryFile = !isLocalFile(fileSave);
         try {
@@ -236,5 +277,18 @@ public class FilePreviewTicketBiz {
         private String tenantId;
         private String watermarkText;
         private boolean downloadAllowed;
+        private String wordName;
+        private Long wordSize;
+
+        FileSave wordFile() {
+            FileSave file = new FileSave();
+            file.setId(fileId);
+            file.setCrtUser(userId);
+            file.setOriginalFilename(wordName);
+            file.setExt("docx");
+            file.setContentType("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+            file.setSize(wordSize);
+            return file;
+        }
     }
 }

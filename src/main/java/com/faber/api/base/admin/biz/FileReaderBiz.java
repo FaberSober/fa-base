@@ -118,13 +118,13 @@ public class FileReaderBiz {
         if (grant == null || !binding.user().equals(grant.getUserId()) || !Objects.equals(binding.tenant(), grant.getTenantId())
                 || !binding.fileId().equals(grant.getFileId()) || !grant.isDownloadAllowed()
                 || (StrUtil.isNotBlank(user) && !binding.user().equals(user))
-                || (StrUtil.isNotBlank(tenant) && !binding.tenant().equals(tenant))) throw denied();
+                || (StrUtil.isNotBlank(tenant) && !tenant.equals(binding.tenant()))) throw denied();
         checkDiskAccess(grant);
         return grant;
     }
 
     private FileSave checkedFile(Binding binding, PreviewGrant grant) {
-        FileSave file = files.getById(binding.fileId());
+        FileSave file = grant.getWordName() == null ? files.getById(binding.fileId()) : grant.wordFile();
         if (!authorized(grant, file) || !supported(file, grant.getWatermarkText())) throw denied();
         return file;
     }

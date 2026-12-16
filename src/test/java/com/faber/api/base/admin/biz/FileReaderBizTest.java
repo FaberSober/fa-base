@@ -263,6 +263,41 @@ class FileReaderBizTest {
     }
 
     @Test
+    void temporaryWordUsesAuthorizedSessionAndExpiresWithoutPermanentUpload() throws Exception {
+        var tickets = new FilePreviewTicketBiz();
+        tickets.faRedisUtils = redis;
+        tickets.fileReaderBiz = biz;
+        config.setFormats(Set.of("docx"));
+        when(faSetting.isTenantEnabled()).thenReturn(false);
+        BaseContextHandler.setUserId("u");
+        BaseContextHandler.setName("测试");
+        byte[] bytes = { 1, 2, 3 };
+        var resource = tickets.previewWord("日报.docx", bytes);
+        var handle = resource.getReaderHandle();
+        assertNotNull(handle);
+        TenantContext.setTenantId("other");
+        assertThrows(BuzzException.class, () -> biz.open(handle, false, false));
+        TenantContext.clear();
+        assertEquals("viewer", biz.open(handle, false, false).engine());
+        String session = resource.getPreviewUrl().substring(FilePreviewTicketBiz.PREVIEW_FILE_PATH.length());
+        var response = new org.springframework.mock.web.MockHttpServletResponse();
+        var attrs = new org.springframework.web.context.request.ServletRequestAttributes(
+                new org.springframework.mock.web.MockHttpServletRequest(), response);
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(attrs);
+        try {
+            tickets.downloadBySession(session);
+            assertArrayEquals(bytes, response.getContentAsByteArray());
+            values.remove("file-preview:session:" + session);
+            assertThrows(BuzzException.class, () -> tickets.downloadBySession(session));
+            assertThrows(BuzzException.class, () -> biz.open(handle, false, false));
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        }
+        assertThrows(BuzzException.class, () -> tickets.previewWord("空.docx", new byte[0]));
+        verifyNoInteractions(files);
+    }
+
+    @Test
     void exchangeOffersHandleWithoutChangingOriginalStream() {
         FilePreviewTicketBiz tickets = new FilePreviewTicketBiz();
         tickets.faRedisUtils = redis;
